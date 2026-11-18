@@ -9,7 +9,7 @@ from ..schemas import LoginRequest, Token, UsuarioCreate, UsuarioResponse, MeRes
 from ..auth import (verify_password, create_access_token, get_password_hash,
                     get_current_user, permissao_efetiva, require_perm)
 from .. import sso as sso_bilhete
-from ..seguranca import (ip_cliente, log_event, registrar_tentativa,
+from ..seguranca import (ip_cliente, log_event, registrar_tentativa, marcar_acesso,
                          registrar_usuario, falhas_recentes,
                          limpar_tentativas_antigas,
                          MAX_TENTATIVAS, JANELA_MINUTOS)
@@ -63,6 +63,7 @@ def login(dados: LoginRequest, request: Request, db: Session = Depends(get_db)):
 
     access_token = create_access_token(data={"sub": user.email})
     registrar_tentativa(db, email, ip, sucesso=True, origem="senha")
+    marcar_acesso(db, user.id)
     # Entrar é o momento em que o usuário passa a existir neste request: quem
     # ainda não tem token não passou pela dependência de autenticação.
     registrar_usuario(user.id, request)
@@ -201,6 +202,7 @@ def entrar_por_sso(body: SSORequest, request: Request, db: Session = Depends(get
     #    Hub não compra sessão mais longa.
     access_token = create_access_token(data={"sub": user.email})
     registrar_tentativa(db, email, ip, sucesso=True)
+    marcar_acesso(db, user.id)
     registrar_usuario(user.id, request)
     log_event("SSO_OK", email=email, ip=ip)
     _limpar_bilhetes_antigos(db)

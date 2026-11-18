@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from .models import LoginTentativa
+from .models import LoginTentativa, Usuario
 
 # Mesmos parâmetros da nota de força bruta da vault. Ficam aqui, e não na tabela
 # `configuracoes`, porque valor de segurança que só se muda com deploy é um
@@ -155,6 +155,17 @@ def registrar_tentativa(db: Session, email: str, ip: str, sucesso: bool,
         origem=origem,
         sucesso=bool(sucesso),
     ))
+    db.commit()
+
+
+def marcar_acesso(db: Session, usuario_id: int) -> None:
+    """Grava a hora da entrada com sucesso em `usuarios.ultimo_acesso`.
+
+    UPDATE direto, e `updated_at` reescrito com ele mesmo: entrar não é editar
+    o cadastro, e o `onupdate` faria parecer que alguém mexeu na ficha."""
+    db.query(Usuario).filter(Usuario.id == usuario_id).update(
+        {Usuario.ultimo_acesso: datetime.utcnow(), Usuario.updated_at: Usuario.updated_at},
+        synchronize_session=False)
     db.commit()
 
 

@@ -80,6 +80,10 @@ class Usuario(Base):
     setor_id = Column(Integer, ForeignKey("setores.id"), nullable=True)  # departamento interno do colaborador
     convite_token = Column(String(64), nullable=True)  # link de 1º acesso (define a própria senha)
     ativado = Column(Boolean, nullable=True)  # True=ativou; False=pendente; NULL=legado (considerado ativo)
+    # Última entrada com sucesso (senha ou card do Hub). O rastro de
+    # `login_tentativas` some em 30 dias; esta data não, e é ela que responde
+    # "quem nunca entrou" na tela Acesso da equipe (2026-11-18).
+    ultimo_acesso = Column(DateTime, nullable=True)
     ativo = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

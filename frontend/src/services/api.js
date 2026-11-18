@@ -126,6 +126,7 @@ export const usuariosAPI = {
   update: (id, data) => api.put(`/usuarios/${id}`, data),
   delete: (id) => api.delete(`/usuarios/${id}`),
   carga: (id) => api.get(`/usuarios/${id}/carga`),
+  acesso: () => api.get('/usuarios/acesso'),
   bloquear: (id, bloqueado, substituto_id) => api.post(`/usuarios/${id}/bloquear`, { bloqueado, substituto_id }),
   importar: (file) => {
     const fd = new FormData();

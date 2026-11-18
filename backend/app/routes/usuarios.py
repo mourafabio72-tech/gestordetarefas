@@ -5,10 +5,11 @@ from sqlalchemy import or_, func
 from pydantic import BaseModel
 from typing import List, Optional
 from ..database import get_db
-from ..models import Usuario, Tarefa, StatusTarefa
+from ..models import (Usuario, Tarefa, StatusTarefa, Setor, Configuracao,
+                      tarefa_responsaveis)
 from ..schemas import UsuarioCreate, UsuarioUpdate, UsuarioResponse
 from ..auth import (get_password_hash, get_current_user, require_gestor_ou_admin,
-                    permissao_efetiva)
+                    permissao_efetiva, require_perm)
 from ..permissoes import pode, eh_cliente
 from ..seguranca import log_event
 from ..services.substituicao import aplicar_definitiva
@@ -112,6 +113,56 @@ def _gestor_invalido(db: Session, uid, gestor_id) -> str:
         g = db.query(Usuario).filter(Usuario.id == atual).first()
         atual = g.gestor_id if g else None
     return ""
+
+@router.get("/acesso")
+def acesso_da_equipe(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_perm("usuarios", "ver")),
+):
+    """Relatório Acesso da equipe (2026-11-18): última entrada de cada pessoa e
+    as tarefas abertas dela. Equipe ativa e desbloqueada, sem usuário-cliente.
+
+    Fica ANTES de `/{usuario_id}`: com o inteiro na rota de baixo, "acesso"
+    cairia nela e voltaria 422. Quem nunca entrou vem primeiro, depois a
+    entrada mais antiga; empate, mais tarefa atrasada primeiro."""
+    from datetime import datetime, timezone
+    agora = datetime.now(timezone.utc)
+    equipe = (db.query(Usuario)
+              .filter(Usuario.ativo == True,                                   # noqa: E712
+                      or_(Usuario.bloqueado == None, Usuario.bloqueado == False),  # noqa: E711,E712
+                      or_(Usuario.tipo == None, Usuario.tipo != "cliente"))    # noqa: E711
+              .all())
+    setores = {s.id: s.nome for s in db.query(Setor.id, Setor.nome).all()}
+    abertas = (db.query(tarefa_responsaveis.c.usuario_id, Tarefa.data_prazo)
+               .join(Tarefa, Tarefa.id == tarefa_responsaveis.c.tarefa_id)
+               .filter(Tarefa.status.in_([StatusTarefa.PENDENTE, StatusTarefa.EM_ANDAMENTO]))
+               .all())
+    conta = {}
+    for uid, prazo in abertas:
+        c = conta.setdefault(uid, {"abertas": 0, "atrasadas": 0, "mais_antigo": None})
+        c["abertas"] += 1
+        if prazo is not None:
+            p = prazo if prazo.tzinfo else prazo.replace(tzinfo=timezone.utc)
+            if p < agora:
+                c["atrasadas"] += 1
+            if c["mais_antigo"] is None or p < c["mais_antigo"]:
+                c["mais_antigo"] = p
+    linhas = []
+    for u in equipe:
+        c = conta.get(u.id, {"abertas": 0, "atrasadas": 0, "mais_antigo": None})
+        linhas.append({
+            "id": u.id, "nome": u.nome, "email": u.email,
+            "setor": setores.get(u.setor_id) or "",
+            "convite_pendente": u.ativado is False,
+            "ultimo_acesso": u.ultimo_acesso.isoformat() + "Z" if u.ultimo_acesso else None,
+            "abertas": c["abertas"], "atrasadas": c["atrasadas"],
+            "prazo_mais_antigo": c["mais_antigo"].date().isoformat() if c["mais_antigo"] else None,
+        })
+    linhas.sort(key=lambda l: (l["ultimo_acesso"] is not None, l["ultimo_acesso"] or "",
+                               -l["atrasadas"], l["nome"].lower()))
+    desde = db.get(Configuracao, "acesso_registro_desde")   # congelada no boot
+    return {"usuarios": linhas, "registro_desde": desde.valor if desde else None}
+
 
 @router.get("", response_model=List[UsuarioResponse])
 def list_usuarios(

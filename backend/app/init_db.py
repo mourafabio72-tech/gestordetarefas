@@ -47,6 +47,7 @@ MIGRACOES = [
     ("usuario_setor_id", "ALTER TABLE usuarios ADD COLUMN setor_id INTEGER REFERENCES setores(id)"),
     ("usuario_convite_token", "ALTER TABLE usuarios ADD COLUMN convite_token VARCHAR(64)"),
     ("usuario_ativado", "ALTER TABLE usuarios ADD COLUMN ativado BOOLEAN"),
+    ("usuario_ultimo_acesso", "ALTER TABLE usuarios ADD COLUMN ultimo_acesso TIMESTAMP"),
     ("obrigacao_exige_documento", "ALTER TABLE obrigacoes ADD COLUMN exige_documento BOOLEAN"),
     ("fechamento_cliente", "ALTER TABLE tarefas ADD COLUMN fechamento_cliente DATE"),
     ("alvo_modo", "ALTER TABLE obrigacoes ADD COLUMN alvo_modo VARCHAR(12) DEFAULT 'regra'"),
@@ -378,5 +379,44 @@ def formatar_razoes_gravadas():
         if mudadas:
             db.commit()
             print(f"{mudadas} razão(ões) social(is) formatada(s).")
+    finally:
+        db.close()
+
+
+def preencher_ultimo_acesso():
+    """Quem ainda não tem `ultimo_acesso` herda a última entrada BOA do rastro
+    de `login_tentativas` (2026-11-18). O rastro só guarda 30 dias, então quem
+    entrou antes disso continua sem data, e a tela diz desde quando conta.
+    Idempotente: quem já tem data não é tocado.
+
+    Congela também, uma vez só, a data em que a contagem começa
+    (`acesso_registro_desde`). Lida do rastro a cada vez, ela andaria para a
+    frente junto com a faxina de 30 dias, e a tela mentiria sobre o começo."""
+    from datetime import datetime
+    from sqlalchemy import func as sa_func
+    from .models import Usuario, LoginTentativa, Configuracao
+    db = SessionLocal()
+    try:
+        if not db.get(Configuracao, "acesso_registro_desde"):
+            inicio = db.query(sa_func.min(LoginTentativa.criado_em)).scalar() or datetime.utcnow()
+            db.add(Configuracao(chave="acesso_registro_desde", valor=inicio.date().isoformat()))
+            db.commit()
+        sem_data = db.query(Usuario).filter(Usuario.ultimo_acesso.is_(None)).all()
+        if not sem_data:
+            return
+        ultimas = dict(db.query(sa_func.lower(LoginTentativa.email), sa_func.max(LoginTentativa.criado_em))
+                       .filter(LoginTentativa.sucesso.is_(True))
+                       .group_by(sa_func.lower(LoginTentativa.email)).all())
+        herdaram = 0
+        for u in sem_data:
+            quando = ultimas.get((u.email or "").lower())
+            if quando:
+                db.query(Usuario).filter(Usuario.id == u.id).update(
+                    {Usuario.ultimo_acesso: quando, Usuario.updated_at: Usuario.updated_at},
+                    synchronize_session=False)
+                herdaram += 1
+        if herdaram:
+            db.commit()
+            print(f"{herdaram} usuário(s) com último acesso herdado do rastro de entrada.")
     finally:
         db.close()
