@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { usuariosAPI } from '../services/api';
 import { mensagemDeErro } from '../services/erroApi';
 import { LogIn, Loader2, Menu, ChevronUp, ChevronDown } from 'lucide-react';
+import { exportarImagem, exportarPdf } from './exportarTabela';
 
 // Acesso da equipe (2026-11-18): quem não entra no Tareffas e tem tarefa
 // parada. A última entrada vem de `usuarios.ultimo_acesso`, que não se apaga;
@@ -101,6 +102,36 @@ export default function AcessoEquipe() {
     URL.revokeObjectURL(url);
   };
 
+  // PDF e imagem saem das mesmas linhas visíveis do CSV, desenhadas como a tela.
+  const desenho = () => {
+    const hoje = new Date();
+    const filtrado = lista.length === total ? `${total} pessoa(s)` : `${lista.length} de ${total} pessoa(s), com filtro`;
+    return {
+      titulo: 'Acesso da equipe',
+      subtitulo: `${filtrado}. Gerado em ${hoje.toLocaleDateString('pt-BR')} às ${hoje.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.`,
+      rodape: desde ? `Tareffas. O registro de entrada começa em ${prazoBr(desde)}.` : 'Tareffas.',
+      colunas: [
+        { label: 'Colaborador', peso: 3 }, { label: 'Setor', peso: 1.4 }, { label: 'Último acesso', peso: 2.8 },
+        { label: 'Abertas', peso: 0.9, centro: true }, { label: 'Atrasadas', peso: 0.9, centro: true },
+        { label: 'Prazo mais antigo', peso: 1.3 },
+      ],
+      linhas: lista.map((l) => {
+        const d = diasDesde(l.ultimo_acesso);
+        return [
+          { texto: l.nome, sub: l.email },
+          { texto: l.setor || '-' },
+          { texto: textoAcesso(l, desde), destaque: l.convite_pendente || !l.ultimo_acesso || d >= 7 },
+          { texto: String(l.abertas) },
+          { texto: String(l.atrasadas), destaque: l.atrasadas > 0 },
+          { texto: prazoBr(l.prazo_mais_antigo) || '-' },
+        ];
+      }),
+    };
+  };
+  const nomeArquivo = (ext) => `acesso_equipe_${new Date().toISOString().slice(0, 10)}.${ext}`;
+  const baixarPdf = () => { setMenu(false); exportarPdf(desenho(), nomeArquivo('pdf')); };
+  const baixarImagem = () => { setMenu(false); exportarImagem(desenho(), nomeArquivo('png')); };
+
   const alternarFiltroCol = () => {
     setMenu(false);
     if (filtroCol) setFiltros({});      // fechar limpa
@@ -154,6 +185,14 @@ export default function AcessoEquipe() {
                 <button onClick={exportarCsv} disabled={!dados}
                   className="w-full text-left px-3.5 py-2 hover:bg-gray-50 text-gray-700">
                   Exportar CSV
+                </button>
+                <button onClick={baixarPdf} disabled={!dados}
+                  className="w-full text-left px-3.5 py-2 hover:bg-gray-50 text-gray-700">
+                  Exportar PDF
+                </button>
+                <button onClick={baixarImagem} disabled={!dados}
+                  className="w-full text-left px-3.5 py-2 hover:bg-gray-50 text-gray-700">
+                  Exportar imagem
                 </button>
               </div>
             )}
