@@ -44,7 +44,6 @@ export default function AcessoEquipe() {
   const [soPendencia, setSoPendencia] = useState(false);
   const [ordem, setOrdem] = useState(null);           // { key, asc } ou null = ordem do servidor
   const [menu, setMenu] = useState(false);
-  const [filtroCol, setFiltroCol] = useState(false);
   const [filtros, setFiltros] = useState({});
   const menuRef = useRef(null);
 
@@ -132,11 +131,8 @@ export default function AcessoEquipe() {
   const baixarPdf = () => { setMenu(false); exportarPdf(desenho(), nomeArquivo('pdf')); };
   const baixarImagem = () => { setMenu(false); exportarImagem(desenho(), nomeArquivo('png')); };
 
-  const alternarFiltroCol = () => {
-    setMenu(false);
-    if (filtroCol) setFiltros({});      // fechar limpa
-    setFiltroCol(!filtroCol);
-  };
+  const temFiltro = Object.values(filtros).some((v) => v.trim());
+  const limparFiltros = () => { setMenu(false); setFiltros({}); };
 
   const total = dados?.usuarios?.length || 0;
 
@@ -177,9 +173,10 @@ export default function AcessoEquipe() {
             {menu && (
               <div className="absolute right-0 top-full mt-1.5 min-w-[200px] bg-white border border-gray-200
                               rounded-lg shadow-md z-50 py-1 text-sm">
-                <button onClick={alternarFiltroCol}
-                  className="w-full text-left px-3.5 py-2 hover:bg-gray-50 text-gray-700">
-                  {filtroCol ? 'Fechar filtro por coluna' : 'Filtro por coluna'}
+                <button onClick={limparFiltros} disabled={!temFiltro}
+                  className="w-full text-left px-3.5 py-2 hover:bg-gray-50 text-gray-700
+                             disabled:text-gray-400 disabled:hover:bg-transparent">
+                  Limpar filtros das colunas
                 </button>
                 <div className="h-px bg-gray-200 my-1" />
                 <button onClick={exportarCsv} disabled={!dados}
@@ -205,7 +202,7 @@ export default function AcessoEquipe() {
             <Loader2 size={15} className="animate-spin" /> Carregando…
           </p>
         )}
-        {dados && (lista.length === 0 && !filtroCol ? (
+        {dados && (total === 0 ? (
           <p className="text-gray-500 text-center py-8">Ninguém nesta situação.</p>
         ) : (
           <div className="overflow-x-auto">
@@ -223,20 +220,26 @@ export default function AcessoEquipe() {
                     </th>
                   ))}
                 </tr>
-                {filtroCol && (
-                  <tr className="border-b border-gray-200">
-                    {COLUNAS.map((c) => (
-                      <th key={c.key} className="pr-3 pb-2 font-normal">
-                        <input className="input-field !py-1 !text-xs" placeholder="contém"
-                          aria-label={`Filtrar ${c.label}`}
-                          value={filtros[c.key] || ''}
-                          onChange={(e) => setFiltros({ ...filtros, [c.key]: e.target.value })} />
-                      </th>
-                    ))}
-                  </tr>
-                )}
+                {/* Filtro por coluna sempre aberto nesta tela, por decisão do Fábio
+                    (2026-11-18): o padrão da vault liga pelo menu, e escondido ele não
+                    foi achado. As exportações seguem o que estiver filtrado. */}
+                <tr className="border-b border-gray-200">
+                  {COLUNAS.map((c) => (
+                    <th key={c.key} className="pr-3 pb-2 font-normal">
+                      <input className="input-field !py-1 !text-xs" placeholder="contém"
+                        aria-label={`Filtrar ${c.label}`}
+                        value={filtros[c.key] || ''}
+                        onChange={(e) => setFiltros({ ...filtros, [c.key]: e.target.value })} />
+                    </th>
+                  ))}
+                </tr>
               </thead>
               <tbody>
+                {lista.length === 0 && (
+                  <tr><td colSpan={COLUNAS.length} className="text-gray-500 text-center py-6">
+                    Ninguém com estes filtros.
+                  </td></tr>
+                )}
                 {lista.map((l) => {
                   const d = diasDesde(l.ultimo_acesso);
                   // Sem entrar há 7 dias ou mais, ou nunca: o texto do acesso fica em destaque.
