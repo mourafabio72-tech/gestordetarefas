@@ -37,6 +37,9 @@ export const publicoAPI = {
     fd.append('arquivo', file);
     return apiPublico.post(`/publico/tarefa/${token}`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
   },
+  // Vários arquivos por link (2026-11-27): tirar um enviado e encerrar o envio.
+  tirar: (token, id) => apiPublico.delete(`/publico/tarefa/${token}/arquivo/${id}`),
+  concluir: (token) => apiPublico.post(`/publico/tarefa/${token}/concluir`),
   ativarContexto: (token) => apiPublico.get(`/publico/ativar/${token}`),
   ativar: (token, senha) => apiPublico.post(`/publico/ativar/${token}`, { senha }),
 };
@@ -154,6 +157,11 @@ export const tarefasAPI = {
   // O comprovante exige o cabeçalho de sessão, então não dá para apontar um
   // <a href> para ele: vem como blob e a tela abre a partir daí.
   anexo: (id, baixar) => api.get(`/tarefas/${id}/anexo`, {
+    params: baixar ? { baixar: true } : {}, responseType: 'blob',
+  }),
+  // Todos os arquivos que o cliente mandou pelo link (comprovante = id 0).
+  recebidos: (id) => api.get(`/tarefas/${id}/recebidos`),
+  recebido: (id, arquivoId, baixar) => api.get(`/tarefas/${id}/recebidos/${arquivoId}`, {
     params: baixar ? { baixar: true } : {}, responseType: 'blob',
   }),
   // Documento que o escritório ENTREGA ao cliente (guia, boleto, relatório).

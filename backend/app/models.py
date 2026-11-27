@@ -249,6 +249,22 @@ class TarefaComplementar(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
+class TarefaRecebido(Base):
+    """Arquivo EXTRA que o cliente mandou pelo link de envio (2026-11-27).
+
+    O primeiro arquivo continua sendo o comprovante (`Tarefa.anexo_nome`), que é
+    o que o resto do sistema já lê: acervo, painel, trava de baixa manual. Do
+    segundo em diante, cada um vira uma linha aqui. A tarefa que pede três
+    extratos tinha lugar para um."""
+    __tablename__ = "tarefa_recebidos"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tarefa_id = Column(Integer, ForeignKey("tarefas.id", ondelete="CASCADE"),
+                       nullable=False, index=True)
+    arquivo = Column(String(300), nullable=False)    # nome no volume
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
 class TarefaEnvio(Base):
     """Cada vez que um documento saiu do escritório para o cliente.
 
@@ -406,6 +422,9 @@ class Tarefa(Base):
     # Documentos que vão ao cliente JUNTO da guia (2026-10-28).
     complementares = relationship("TarefaComplementar", cascade="all, delete-orphan",
                                   order_by="TarefaComplementar.id")
+    # Arquivos extras que o cliente mandou pelo link, além do comprovante (2026-11-27).
+    recebidos = relationship("TarefaRecebido", cascade="all, delete-orphan",
+                             order_by="TarefaRecebido.id")
 
     @property
     def exige_documento(self) -> bool:

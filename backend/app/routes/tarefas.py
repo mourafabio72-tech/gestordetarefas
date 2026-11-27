@@ -453,6 +453,45 @@ def baixar_anexo(
                         content_disposition_type=disposicao)
 
 
+@router.get("/{tarefa_id}/recebidos")
+def listar_recebidos(
+    tarefa_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Todos os arquivos que o cliente mandou: o comprovante (id 0) e os
+    extras (2026-11-27). Mesmo escopo do comprovante: quem vê a tarefa vê."""
+    from ..services import upload as up
+    t = _tarefa_no_escopo(db, current_user, tarefa_id)
+    return [{"id": a["id"], "nome": a["nome"]} for a in up.arquivos_recebidos(t)]
+
+
+@router.get("/{tarefa_id}/recebidos/{arquivo_id}")
+def baixar_recebido(
+    tarefa_id: int,
+    arquivo_id: int,
+    baixar: bool = False,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Um arquivo do cliente pelo id da lista acima. Abre no navegador o que
+    ele abre (PDF, imagem), igual ao comprovante."""
+    import os
+    from ..services import upload as up
+    t = _tarefa_no_escopo(db, current_user, tarefa_id)
+    alvo = next((a for a in up.arquivos_recebidos(t) if a["id"] == arquivo_id), None)
+    if not alvo:
+        raise HTTPException(status_code=404, detail="Arquivo não encontrado")
+    caminho = up.caminho_do_anexo(alvo["arquivo"])
+    if not caminho:
+        raise HTTPException(status_code=410, detail="O arquivo não está mais no armazenamento.")
+    ext = os.path.splitext(alvo["nome"])[1].lower()
+    tipo = _INLINE.get(ext, "application/octet-stream")
+    disposicao = "attachment" if (baixar or ext not in _INLINE) else "inline"
+    return FileResponse(caminho, media_type=tipo, filename=alvo["nome"],
+                        content_disposition_type=disposicao)
+
+
 def _tarefa_no_escopo(db, user, tarefa_id):
     t = (_aplicar_escopo(db.query(Tarefa), db, user)
          .filter(Tarefa.id == tarefa_id).first())
@@ -504,6 +543,7 @@ def excluir_documento(
     else:
         tarefa.anexo_nome = None
         tarefa.protocolo_entrega = None
+        up.limpar_recebidos(db, tarefa)       # os extras do mesmo envio saem junto
 
     # Sem o documento, a conclusão perde o que a sustentava.
     reaberta = tarefa.status == StatusTarefa.CONCLUIDA
@@ -873,6 +913,7 @@ def delete_tarefa(
         # recusasse a exclusão.
         arquivo, saida = db_tarefa.anexo_nome, db_tarefa.saida_nome
         compl = [c.arquivo for c in db_tarefa.complementares]
+        compl += [r.arquivo for r in db_tarefa.recebidos]
         db_tarefa.responsaveis = []          # solta a associação antes
         db.delete(db_tarefa)
         db.commit()
@@ -920,7 +961,8 @@ def excluir_tarefas_competencia(
     arquivos = []
     n = 0
     for t in tarefas:
-        arquivos.extend([t.anexo_nome, t.saida_nome] + [c.arquivo for c in t.complementares])
+        arquivos.extend([t.anexo_nome, t.saida_nome] + [c.arquivo for c in t.complementares]
+                        + [r.arquivo for r in t.recebidos])
         t.responsaveis = []
         db.delete(t)
         n += 1

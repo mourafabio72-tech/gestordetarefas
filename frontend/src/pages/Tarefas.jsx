@@ -145,6 +145,7 @@ export default function Tarefas() {
   const [filtros, setFiltros] = useState(() => filtrosDaUrl(searchParams));
   const recorte = rotuloDoRecorte(filtros);
   const [showTransfer, setShowTransfer] = useState(null); // tarefa sendo transferida
+  const [arquivosCliente, setArquivosCliente] = useState(null); // { tarefa, lista } quando há mais de um
   const [showNaoSeAplica, setShowNaoSeAplica] = useState(null); // tarefa que não cabe nesta empresa
   const [motivoNaoSeAplica, setMotivoNaoSeAplica] = useState('');
   const [aplicandoNaoSeAplica, setAplicandoNaoSeAplica] = useState(false);
@@ -448,7 +449,34 @@ export default function Tarefas() {
   // cabeçalho. O objeto de URL é revogado depois de um minuto: revogar na hora
   // fecharia a aba que acabou de abrir, e nunca revogar seguraria o arquivo
   // inteiro na memória da aba enquanto ela estivesse viva.
+  // Mais de um arquivo do cliente (2026-11-27): abre a lista em vez do comprovante.
   const abrirAnexo = async (tarefa, baixar = false) => {
+    try {
+      const { data: lista } = await tarefasAPI.recebidos(tarefa.id);
+      if (lista.length > 1) { setArquivosCliente({ tarefa, lista }); return; }
+    } catch { /* sem a lista, segue pelo comprovante, que é o que sempre existiu */ }
+    abrirComprovante(tarefa, baixar);
+  };
+
+  const abrirRecebido = async (tarefa, arquivo, baixar = false) => {
+    try {
+      const { data } = await tarefasAPI.recebido(tarefa.id, arquivo.id, baixar);
+      const url = URL.createObjectURL(data);
+      if (baixar) {
+        const a = document.createElement('a');
+        a.href = url; a.download = arquivo.nome; a.click();
+      } else {
+        window.open(url, '_blank', 'noopener');
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) {
+      let texto = '';
+      try { texto = JSON.parse(await error?.response?.data?.text()).detail; } catch { /* não era JSON */ }
+      alert(texto || mensagemDeErro(error, 'Não foi possível abrir o arquivo'));
+    }
+  };
+
+  const abrirComprovante = async (tarefa, baixar = false) => {
     try {
       const { data } = await tarefasAPI.anexo(tarefa.id, baixar);
       const url = URL.createObjectURL(data);
@@ -1405,6 +1433,37 @@ export default function Tarefas() {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {arquivosCliente && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+          onClick={() => setArquivosCliente(null)}>
+          <div className="bg-white rounded-xl w-full max-w-md max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}>
+            <div className="p-4 border-b border-gray-200 flex items-start gap-2">
+              <div className="flex-1">
+                <h2 className="text-xl font-semibold">Arquivos do cliente</h2>
+                <p className="text-sm text-gray-500 mt-1">
+                  {arquivosCliente.tarefa.titulo} · {arquivosCliente.lista.length} arquivos
+                </p>
+              </div>
+              <button onClick={() => setArquivosCliente(null)} aria-label="Fechar"
+                className="p-1 rounded text-gray-400 hover:text-gray-700"><X size={18} /></button>
+            </div>
+            <ul className="p-2">
+              {arquivosCliente.lista.map((a) => (
+                <li key={a.id} className="flex items-center gap-2 px-2 py-2 rounded hover:bg-gray-50 text-sm">
+                  <Paperclip size={14} className="shrink-0 text-gray-400" />
+                  <span className="flex-1 truncate" title={a.nome}>{a.nome}</span>
+                  <button onClick={() => abrirRecebido(arquivosCliente.tarefa, a)}
+                    className="text-xs underline text-gray-600 hover:text-gray-900">Ver</button>
+                  <button onClick={() => abrirRecebido(arquivosCliente.tarefa, a, true)}
+                    className="text-xs underline text-gray-600 hover:text-gray-900">Baixar</button>
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
       )}

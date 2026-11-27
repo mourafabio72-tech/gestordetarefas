@@ -99,8 +99,9 @@ def nome_de_exibicao(nome: str) -> str:
     tarefa existir, deixa qualquer um substituir o comprovante.
     """
     base = os.path.basename(nome or "")
-    # Complementar é "compl_{id}_{sorteio}_{arquivo}": três partes a descartar.
-    if base.startswith("compl_"):
+    # Complementar é "compl_{id}_{sorteio}_{arquivo}", e o que o cliente manda
+    # pelo link, desde 2026-11-27, "rec_{id}_{sorteio}_{arquivo}": três partes a descartar.
+    if base.startswith(("compl_", "rec_")):
         partes = base.split("_", 3)
         return partes[3] if len(partes) == 4 else base
     # Documento de saída é "saida_{id}_{arquivo}": duas partes a descartar, não
@@ -109,6 +110,20 @@ def nome_de_exibicao(nome: str) -> str:
         partes = base.split("_", 2)
         return partes[2] if len(partes) == 3 else base
     return base.split("_", 1)[1] if "_" in base else (base or "comprovante")
+
+
+def salvar_recebido(tarefa_id: int, filename: str, conteudo: bytes) -> str:
+    """Grava um arquivo que o cliente mandou pelo link (2026-11-27).
+
+    O sorteio no nome deixa o cliente mandar dois "extrato.pdf" sem o segundo
+    apagar o primeiro, e o token do link sai do nome do arquivo: ele é a
+    credencial do envio, e o "_" que ele pode conter cortava errado o nome de
+    exibição."""
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    nome = f"rec_{tarefa_id}_{secrets.token_hex(4)}_{_seguro(filename)}"
+    with open(os.path.join(UPLOAD_DIR, nome), "wb") as f:
+        f.write(conteudo)
+    return nome
 
 
 def salvar_arquivo(token: str, filename: str, conteudo: bytes) -> str:
@@ -252,22 +267,91 @@ def ler_arquivo_salvo(nome: str) -> bytes:
         return f.read()
 
 
-def registrar_baixa(db, tarefa: Tarefa, filename: str, conteudo: bytes) -> dict:
-    """Salva o arquivo e baixa a tarefa (best-effort na extração de protocolo/data)."""
-    guardado = salvar_arquivo(tarefa.upload_token, filename, conteudo)
-    protocolo, data_entrega = None, None
-    try:
-        texto = validador.ler_arquivo(filename, conteudo)
-        dados = validador.extrair_dados(texto)
-        protocolo = dados.get("protocolo")
-        data_entrega = dados.get("data_entrega")
-    except Exception:
-        pass  # imagem/planilha sem texto, segue só com o arquivo
+MAX_ARQUIVOS = 20   # por tarefa, somando o comprovante e os extras
 
-    tarefa.anexo_nome = guardado
-    tarefa.protocolo_entrega = protocolo
-    tarefa.data_entrega = data_entrega or datetime.utcnow()
+
+class EnvioFechado(Exception):
+    """O cliente já disse que terminou: a página não aceita mais nada."""
+
+
+def arquivos_recebidos(tarefa: Tarefa) -> list:
+    """O comprovante (id 0) e os extras, na ordem em que chegaram."""
+    lista = []
+    if tarefa.anexo_nome:
+        lista.append({"id": 0, "arquivo": tarefa.anexo_nome,
+                      "nome": nome_de_exibicao(tarefa.anexo_nome)})
+    for r in tarefa.recebidos:
+        lista.append({"id": r.id, "arquivo": r.arquivo, "nome": nome_de_exibicao(r.arquivo)})
+    return lista
+
+
+def receber_arquivo(db, tarefa: Tarefa, filename: str, conteudo: bytes) -> dict:
+    """Guarda um arquivo do cliente SEM concluir a tarefa (2026-11-27).
+
+    O primeiro vira o comprovante, e é dele que se tenta ler protocolo e data
+    de entrega. Os outros vão para `tarefa_recebidos`. Quem conclui é o
+    "Terminei de enviar" (`concluir_envio`) ou a equipe."""
+    from ..models import TarefaRecebido
+    if tarefa.status == StatusTarefa.CONCLUIDA:
+        raise EnvioFechado()
+    if len(arquivos_recebidos(tarefa)) >= MAX_ARQUIVOS:
+        raise ValueError(f"Limite de {MAX_ARQUIVOS} arquivos por envio.")
+    guardado = salvar_recebido(tarefa.id, filename, conteudo)
+    if not tarefa.anexo_nome:
+        tarefa.anexo_nome = guardado
+        try:
+            dados = validador.extrair_dados(validador.ler_arquivo(filename, conteudo))
+            tarefa.protocolo_entrega = dados.get("protocolo")
+            tarefa.data_entrega = dados.get("data_entrega")
+        except Exception:
+            pass  # imagem/planilha sem texto, segue só com o arquivo
+    else:
+        db.add(TarefaRecebido(tarefa_id=tarefa.id, arquivo=guardado))
+    db.commit()
+    db.refresh(tarefa)
+    return {"arquivos": [{"id": a["id"], "nome": a["nome"]} for a in arquivos_recebidos(tarefa)]}
+
+
+def tirar_arquivo(db, tarefa: Tarefa, arquivo_id: int) -> bool:
+    """Tira um arquivo que o cliente mandou, enquanto ele não terminou.
+
+    Tirar o comprovante (id 0) promove o primeiro extra, para a tarefa não
+    ficar com extras e sem comprovante. Devolve se achou o arquivo."""
+    if tarefa.status == StatusTarefa.CONCLUIDA:
+        raise EnvioFechado()
+    if arquivo_id == 0:
+        if not tarefa.anexo_nome:
+            return False
+        remover_arquivo(tarefa.anexo_nome)
+        proximo = tarefa.recebidos[0] if tarefa.recebidos else None
+        tarefa.anexo_nome = proximo.arquivo if proximo else None
+        tarefa.protocolo_entrega = None
+        tarefa.data_entrega = None
+        if proximo:
+            db.delete(proximo)
+    else:
+        alvo = next((r for r in tarefa.recebidos if r.id == arquivo_id), None)
+        if not alvo:
+            return False
+        remover_arquivo(alvo.arquivo)
+        db.delete(alvo)
+    db.commit()
+    return True
+
+
+def concluir_envio(db, tarefa: Tarefa) -> None:
+    """O "Terminei de enviar": conclui a tarefa com o que chegou."""
+    if not tarefa.anexo_nome:
+        raise ValueError("Envie pelo menos um arquivo antes de terminar.")
+    tarefa.data_entrega = tarefa.data_entrega or datetime.utcnow()
     tarefa.status = StatusTarefa.CONCLUIDA
     tarefa.data_conclusao = datetime.utcnow()
     db.commit()
-    return {"status": "baixada", "arquivo": guardado, "protocolo": protocolo}
+
+
+def limpar_recebidos(db, tarefa: Tarefa) -> int:
+    """Tira do volume e do banco os arquivos extras do cliente."""
+    nomes = [r.arquivo for r in tarefa.recebidos]
+    for r in list(tarefa.recebidos):
+        db.delete(r)
+    return remover_arquivos(nomes)

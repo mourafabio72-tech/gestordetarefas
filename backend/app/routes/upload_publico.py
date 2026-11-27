@@ -36,7 +36,9 @@ def contexto(token: str, db: Session = Depends(get_db)):
         "competencia": t.competencia,
         "prazo": t.data_prazo.isoformat() if t.data_prazo else None,
         "ja_enviado": t.status == StatusTarefa.CONCLUIDA,
-        "anexo_nome": t.anexo_nome,
+        # O nome no volume não sai mais daqui: só o que o cliente reconhece.
+        "arquivos": [{"id": a["id"], "nome": a["nome"]} for a in up.arquivos_recebidos(t)],
+        "max_arquivos": up.MAX_ARQUIVOS,
     }
 
 
@@ -51,8 +53,43 @@ async def enviar(token: str, arquivo: UploadFile = File(...), db: Session = Depe
         raise HTTPException(status_code=422, detail="Arquivo vazio.")
     if len(conteudo) > up.MAX_BYTES:
         raise HTTPException(status_code=413, detail="Arquivo grande demais (máx. 15 MB).")
-    res = up.registrar_baixa(db, t, arquivo.filename, conteudo)
+    # Cada envio guarda e NÃO conclui (2026-11-27): quem conclui é o
+    # "Terminei de enviar". Antes o primeiro arquivo fechava a página.
+    try:
+        res = up.receber_arquivo(db, t, arquivo.filename, conteudo)
+    except up.EnvioFechado:
+        raise HTTPException(status_code=409, detail="Este envio já foi encerrado.")
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     return {"ok": True, **res}
+
+
+@router.delete("/tarefa/{token}/arquivo/{arquivo_id}")
+def tirar(token: str, arquivo_id: int, db: Session = Depends(get_db)):
+    """O cliente tira um arquivo que mandou errado, antes de terminar. Só os
+    arquivos DESTA tarefa: o id de outra cai no mesmo 404 de inexistente."""
+    t = _tarefa_por_token(db, token)
+    try:
+        achou = up.tirar_arquivo(db, t, arquivo_id)
+    except up.EnvioFechado:
+        raise HTTPException(status_code=409, detail="Este envio já foi encerrado.")
+    if not achou:
+        raise HTTPException(status_code=404, detail="Arquivo não encontrado.")
+    db.refresh(t)
+    return {"ok": True, "arquivos": [{"id": a["id"], "nome": a["nome"]} for a in up.arquivos_recebidos(t)]}
+
+
+@router.post("/tarefa/{token}/concluir")
+def concluir(token: str, db: Session = Depends(get_db)):
+    """"Terminei de enviar": conclui a tarefa com os arquivos que chegaram."""
+    t = _tarefa_por_token(db, token)
+    if t.status == StatusTarefa.CONCLUIDA:
+        raise HTTPException(status_code=409, detail="Este envio já foi encerrado.")
+    try:
+        up.concluir_envio(db, t)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return {"ok": True}
 
 
 # Tipos que o navegador abre sem baixar. PDF é o caso de 90% das guias, e abrir
