@@ -3,12 +3,13 @@ O token é único por tarefa e não expõe dados sensíveis além do necessário
 para o cliente entender o que enviar."""
 import os
 from datetime import datetime
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, UploadFile, File, HTTPException, Request
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Tarefa, Empresa, Obrigacao, StatusTarefa, SaidaAcesso, TarefaEnvio
 from ..services import upload as up
+from ..services import hub_recebidos
 
 router = APIRouter(prefix="/publico", tags=["publico"])
 
@@ -80,8 +81,10 @@ def tirar(token: str, arquivo_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/tarefa/{token}/concluir")
-def concluir(token: str, db: Session = Depends(get_db)):
-    """"Terminei de enviar": conclui a tarefa com os arquivos que chegaram."""
+def concluir(token: str, tarefas_fundo: BackgroundTasks, db: Session = Depends(get_db)):
+    """"Terminei de enviar": conclui a tarefa com os arquivos que chegaram e põe os
+    arquivos na fila do Hub (Recebidos do cliente). A baixa já está gravada antes da
+    fila: o Hub fora do ar nunca impede a conclusão."""
     t = _tarefa_por_token(db, token)
     if t.status == StatusTarefa.CONCLUIDA:
         raise HTTPException(status_code=409, detail="Este envio já foi encerrado.")
@@ -89,6 +92,14 @@ def concluir(token: str, db: Session = Depends(get_db)):
         up.concluir_envio(db, t)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    try:
+        hub_recebidos.marcar(db, t)
+        if hub_recebidos.configurado():
+            tarefas_fundo.add_task(hub_recebidos.enviar_por_id, t.id)
+    except Exception as e:  # a fila do Hub não desfaz a baixa, mas avisa no log
+        db.rollback()
+        from ..seguranca import log_event
+        log_event("HUB_RECEBIDOS_FILA_FALHOU", level="ERROR", tarefa_id=t.id, erro=type(e).__name__)
     return {"ok": True}
 
 

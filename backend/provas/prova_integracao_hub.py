@@ -1,0 +1,152 @@
+"""
+prova_integracao_hub.py: o Hub pede o contato e o WhatsApp da cobrança (Fase 55 do
+Trabalho 11 do Hub, 2026-11-28). Sem rede: o envio ao ZapContábil é simulado.
+
+  1. sem a variável, ou com menos de 32 caracteres: 404; token errado: 401;
+  2. contato devolve os e-mails da ficha e dos usuários-cliente, e quantos WhatsApp;
+  3. empresa bloqueada, inativa ou desconhecida: 404 igual;
+  4. WhatsApp vai para o número do CADASTRO, nunca para um número do pedido;
+  5. texto vazio ou grande demais: 400; empresa sem número: ok falso, sem envio;
+  6. log sem token, e-mail nem telefone.
+
+    python provas/prova_integracao_hub.py
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+_tmp = tempfile.mkdtemp(prefix="prova-int-hub-")
+os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/prova.db"
+os.environ["UPLOAD_DIR"] = f"{_tmp}/uploads"
+os.environ.setdefault("SECRET_KEY", "chave-de-prova")
+os.environ.pop("RECEBIDOS_INTEGRACAO_TOKEN", None)
+
+from fastapi.testclient import TestClient                 # noqa: E402
+from app.database import Base, engine, SessionLocal       # noqa: E402
+from app.models import Empresa, Usuario                   # noqa: E402
+from app.services import whatsapp as wa                   # noqa: E402
+from app.main import app                                  # noqa: E402
+
+Base.metadata.create_all(bind=engine)
+client = TestClient(app, raise_server_exceptions=False)
+falhou = []
+saida = []
+
+
+class Tee:
+    def __init__(self, real):
+        self.real = real
+
+    def write(self, s):
+        saida.append(s)
+        return self.real.write(s)
+
+    def flush(self):
+        self.real.flush()
+
+
+sys.stdout = Tee(sys.stdout)
+
+
+def checa(n, descricao, condicao, extra=""):
+    print(("  ok  " if condicao else "FALHA ") + f"{n:>4}. {descricao}" + (f"  ({extra})" if extra and not condicao else ""))
+    if not condicao:
+        falhou.append(n)
+
+
+enviados = []
+
+
+async def zap_falso(phone, message, cfg, user_id=None):
+    enviados.append((phone, message))
+    return {"success": True}
+
+
+wa.send_whatsapp_message = zap_falso
+
+db = SessionLocal()
+a = Empresa(razao_social="Alfa Comércio Ltda", cnpj="11.222.333/0001-81", email="fin@alfa.com.br; socio@alfa.com.br",
+            telefone="(11) 98888-7777")
+b = Empresa(razao_social="Beta Ltda", cnpj="22.333.444/0001-90", bloqueado=True, email="b@beta.com.br")
+c = Empresa(razao_social="Gama Ltda", cnpj="33.444.555/0001-00", email="g@gama.com.br")
+db.add_all([a, b, c])
+db.commit()
+db.add(Usuario(nome="Sócia Alfa", email="socia@alfa.com.br", tipo="cliente", empresa_id=a.id, telefone="11977776666",
+               ativo=True, senha_hash="x", grupo="usuario"))
+db.commit()
+
+TOKEN = "t" * 40
+H = {"Authorization": f"Bearer {TOKEN}"}
+
+
+def contato(cnpj, h=None):
+    return client.get("/api/integracao/hub/contato", params={"cnpj": cnpj}, headers=H if h is None else h)
+
+
+def zap(corpo, h=None):
+    return client.post("/api/integracao/hub/whatsapp", json=corpo, headers=H if h is None else h)
+
+
+checa(1, "sem a variável: 404", contato("11222333000181").status_code == 404)
+os.environ["RECEBIDOS_INTEGRACAO_TOKEN"] = "curto"
+checa(2, "token configurado curto: 404", contato("11222333000181", {"Authorization": "Bearer curto"}).status_code == 404)
+os.environ["RECEBIDOS_INTEGRACAO_TOKEN"] = TOKEN
+checa(3, "token errado: 401", contato("11222333000181", {"Authorization": "Bearer " + "x" * 40}).status_code == 401)
+checa(4, "sem token: 401", contato("11222333000181", {}).status_code == 401)
+
+r = contato("11222333000181")
+j = r.json()
+checa(5, "contato: e-mails da ficha e da usuária-cliente, 2 WhatsApp", r.status_code == 200
+      and sorted(j["emails"]) == ["fin@alfa.com.br", "socia@alfa.com.br", "socio@alfa.com.br"] and j["whatsapp"] == 2, str(j))
+checa(6, "CNPJ formatado de outro jeito acha igual", contato("11.222.333/0001-81").status_code == 200)
+r_bloq, r_desc, r_mal = contato("22333444000190"), contato("99888777000166"), contato("123")
+checa(7, "bloqueada, desconhecida e malformada: o mesmo 404",
+      r_bloq.status_code == r_desc.status_code == r_mal.status_code == 404 and r_bloq.json() == r_desc.json())
+s = SessionLocal()
+s.query(Empresa).filter(Empresa.id == c.id).update({"ativo": False})
+s.commit()
+s.close()
+checa(8, "inativa: 404", contato("33444555000100").status_code == 404)
+
+r = zap({"cnpj": "11222333000181", "texto": "Faltam documentos de outubro.", "numero": "5511900000000"})
+j = r.json()
+numeros = sorted(n for n, _ in enviados)
+checa(9, "WhatsApp para os 2 números do cadastro", r.status_code == 200 and j == {"ok": True, "enviados": 2, "falhas": 0}
+      and numeros == sorted([wa.normalizar_telefone("(11) 98888-7777"), wa.normalizar_telefone("11977776666")]), f"{j} {numeros}")
+checa(10, "o número do pedido é ignorado", not any("900000000" in n for n in numeros))
+checa(11, "texto vazio: 400", zap({"cnpj": "11222333000181", "texto": "  "}).status_code == 400)
+checa(12, "texto grande demais: 400", zap({"cnpj": "11222333000181", "texto": "x" * 1501}).status_code == 400)
+checa(13, "corpo que não é objeto: 400", client.post("/api/integracao/hub/whatsapp", content=b"[1]", headers={**H, "Content-Type": "application/json"}).status_code == 400)
+checa(14, "empresa bloqueada no WhatsApp: 404", zap({"cnpj": "22333444000190", "texto": "oi"}).status_code == 404)
+s = SessionLocal()
+s.add(Empresa(razao_social="Delta Ltda", cnpj="44.555.666/0001-10", email="d@delta.com.br"))
+s.commit()
+s.close()
+antes = len(enviados)
+j = zap({"cnpj": "44555666000110", "texto": "oi"}).json()
+checa(15, "empresa sem número: ok falso, nenhum envio", j["ok"] is False and len(enviados) == antes)
+checa(16, "WhatsApp sem token: 401", zap({"cnpj": "11222333000181", "texto": "oi"}, {}).status_code == 401)
+
+import app.routes.integracao_hub as ih  # noqa: E402
+ih._contagem.clear()
+codigos = [zap({"cnpj": "11222333000181", "texto": "oi"}).status_code for _ in range(4)]
+checa(19, "teto de 3 WhatsApp por empresa por dia: o 4º leva 429", codigos == [200, 200, 200, 429], str(codigos))
+grande = client.post("/api/integracao/hub/whatsapp", content=b"{" + b" " * 20000 + b"}",
+                     headers={**H, "Content-Type": "application/json"})
+checa(20, "pedido grande demais: 413", grande.status_code == 413)
+
+tudo = "".join(saida)
+checa(17, "log com os eventos", "INTEGRACAO_HUB_CONTATO" in tudo and "INTEGRACAO_HUB_WHATSAPP" in tudo
+      and "INTEGRACAO_HUB_NEGADA" in tudo)
+checa(18, "log sem token, e-mail nem telefone", TOKEN not in tudo and "@alfa" not in tudo and "98888" not in tudo
+      and "97777" not in tudo)
+
+db.close()
+print()
+print("PROVA OK" if not falhou else f"FALHAS: {falhou}")
+sys.exit(1 if falhou else 0)

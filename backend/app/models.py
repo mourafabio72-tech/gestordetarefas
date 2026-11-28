@@ -371,6 +371,15 @@ class Tarefa(Base):
     data_vencimento = Column(DateTime(timezone=True))             # vencimento fiscal/legal
     gera_multa = Column(Boolean, default=False)
     data_conclusao = Column(DateTime(timezone=True))
+    # Ponte para o Hub (Recebidos do cliente, 2026-11-28): no "Terminei de enviar" a
+    # tarefa vira 'pendente' e os arquivos vão ao Hub. 'enviado' quando todos
+    # chegaram; 'parcial' quando o Hub recusou algum arquivo (tipo, tamanho);
+    # 'sem_dados' sem CNPJ ou competência; 'erro' para nova tentativa
+    # (services/hub_recebidos.py). NULL: nunca
+    # foi para o Hub (concluída pela equipe, ou antes desta ponte).
+    hub_envio = Column(String(12), index=True)
+    hub_tentativas = Column(Integer, default=0)
+    hub_enviado_em = Column(DateTime(timezone=True))
     # "Não se aplica a esta empresa". Reusa o status CANCELADA, que já existe,
     # já tem lixeira e já é ignorado pelo e-validador: status novo exigiria
     # ALTER TYPE no enum nativo do Postgres, que é risco sem ganho. O que

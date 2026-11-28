@@ -42,6 +42,21 @@ async def scheduled_gerar():
         db.close()
 
 
+def scheduled_hub_recebidos():
+    """Nova tentativa dos arquivos que não chegaram ao Hub (Recebidos do cliente).
+    Função comum, não async, de propósito: o AsyncIOScheduler a roda numa thread, e o
+    httpx síncrono com o Hub lento não trava o event loop da API."""
+    from ..database import SessionLocal
+    from .hub_recebidos import reenviar_pendentes
+    db = SessionLocal()
+    try:
+        reenviar_pendentes(db)
+    except Exception as e:
+        logger.error(f"Erro no reenvio ao Hub: {type(e).__name__}")
+    finally:
+        db.close()
+
+
 def _cron(hour: int, minute: int, day=None) -> CronTrigger:
     kw = dict(hour=hour, minute=minute)
     if day is not None:
@@ -99,5 +114,7 @@ def start_scheduler():
     _agendar_alertas(_cfg())
     # Geração automática das tarefas do mês: todo dia 1 às 6:00.
     scheduler.add_job(scheduled_gerar, _cron(6, 0, day=1), id="gerar_mensal", replace_existing=True)
+    # escada: reenvio ao Hub a cada 15 min no mesmo processo; virar fila própria se o volume crescer.
+    scheduler.add_job(scheduled_hub_recebidos, "interval", minutes=15, id="hub_recebidos", replace_existing=True)
     scheduler.start()
     logger.info("Scheduler iniciado (horários de alerta vêm da Configuração; gerador dia 1 às 6:00).")

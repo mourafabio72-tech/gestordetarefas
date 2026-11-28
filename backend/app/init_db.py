@@ -63,6 +63,10 @@ MIGRACOES = [
     ("nao_se_aplica_motivo", "ALTER TABLE tarefas ADD COLUMN nao_se_aplica_motivo TEXT"),
     ("nao_se_aplica_por_id", "ALTER TABLE tarefas ADD COLUMN nao_se_aplica_por_id INTEGER REFERENCES usuarios(id)"),
     ("nao_se_aplica_em", "ALTER TABLE tarefas ADD COLUMN nao_se_aplica_em TIMESTAMP"),
+    # Ponte para o Hub, Recebidos do cliente (2026-11-28)
+    ("hub_envio", "ALTER TABLE tarefas ADD COLUMN hub_envio VARCHAR(12)"),
+    ("hub_tentativas", "ALTER TABLE tarefas ADD COLUMN hub_tentativas INTEGER DEFAULT 0"),
+    ("hub_enviado_em", "ALTER TABLE tarefas ADD COLUMN hub_enviado_em TIMESTAMP"),
     # Prazo interno da equipe. O DEFAULT preenche as obrigações que já existem
     # com o cálculo de sempre (decisão do usuário de 2026-10-02).
     ("interno_modo", "ALTER TABLE obrigacoes ADD COLUMN interno_modo VARCHAR(20) DEFAULT 'antes_vencimento'"),
