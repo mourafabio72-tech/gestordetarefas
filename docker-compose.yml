@@ -41,6 +41,11 @@ services:
       # Leitura das empresas pelo Workforce (GET /api/integracao/empresas). Vazio
       # deixa a rota em 404. O mesmo valor vai no TAREFFAS_TOKEN do Workforce.
       INTEGRACAO_EMPRESAS_TOKEN: ${INTEGRACAO_EMPRESAS_TOKEN:-}
+      # Recebidos do cliente no Hub (2026-11-28): o Terminei de enviar manda os arquivos
+      # ao Hub, e o Hub pede contato e WhatsApp da cobrança. O mesmo valor no Hub.
+      # Vazio: nada vai ao Hub e as rotas /api/integracao/hub/* ficam em 404.
+      RECEBIDOS_INTEGRACAO_TOKEN: ${RECEBIDOS_INTEGRACAO_TOKEN:-}
+      HUB_URL: ${HUB_URL:-https://zoaria.com.br}
     volumes:
       - uploads:/app/data
     depends_on:
