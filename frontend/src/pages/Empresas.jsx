@@ -11,7 +11,14 @@ const EMPRESA_VAZIA = {
   razao_social: '', cnpj: '', nome_fantasia: '', email: '', telefone: '',
   endereco: '', regime_tributario: 'indefinido', segmento: '', grupo: '',
   ativo: true, responsavel_id: '', supervisor_id: '',
-  fechamento_tipo: '', fechamento_dia: '',
+  fechamento_tipo: '', fechamento_dia: '', inicio_competencia: '',
+};
+
+// O servidor grava a competência como MM/AAAA; o campo de mês do navegador
+// fala AAAA-MM. A conversão mora só aqui, nos dois sentidos.
+const competenciaParaCampo = (c) => {
+  const m = /^(\d{2})\/(\d{4})$/.exec(c || '');
+  return m ? `${m[2]}-${m[1]}` : '';
 };
 
 // Marco de fechamento contábil da empresa. As obrigações que fazem parte do
@@ -172,8 +179,10 @@ export default function Empresas() {
       };
       let empresaId;
       if (editingEmpresa) {
-        await empresasAPI.update(editingEmpresa.id, payload);
+        const resp = await empresasAPI.update(editingEmpresa.id, payload);
         empresaId = editingEmpresa.id;
+        const c = parseInt(resp?.headers?.['x-tarefas-canceladas'] || '0', 10);
+        if (c > 0) alert(`${c} tarefa(s) em aberto antes do início das obrigações foram canceladas como "não se aplica".`);
       } else {
         const resp = await empresasAPI.create(payload);
         empresaId = resp.data.id;
@@ -208,6 +217,7 @@ export default function Empresas() {
       regime_tributario: empresa.regime_tributario || 'indefinido',
       fechamento_tipo: empresa.fechamento_tipo || '',
       fechamento_dia: empresa.fechamento_dia ?? '',
+      inicio_competencia: competenciaParaCampo(empresa.inicio_competencia),
       segmento: empresa.segmento || '',
       grupo: empresa.grupo || '',
       ativo: empresa.ativo !== false,
@@ -553,6 +563,21 @@ export default function Empresas() {
                   fechamento vencem em relação a esta data: muda aqui e todas se ajustam.
                   Preencha sempre: em branco, as etapas do fechamento caem numa data de
                   reserva da obrigação, que não é a deste cliente.
+                </p>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Início das obrigações
+                </label>
+                <input
+                  type="month"
+                  value={formData.inicio_competencia}
+                  onChange={(e) => setFormData({ ...formData, inicio_competencia: e.target.value })}
+                  className="input-field"
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Primeira competência que o escritório assume. Antes dela nada é gerado, e o
+                  que já estiver em aberto é cancelado ao salvar. Em branco, sem corte.
                 </p>
               </div>
               <div>

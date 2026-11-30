@@ -266,6 +266,51 @@ def excecoes_da(db: Session, o: Obrigacao) -> set:
 ABERTAS = (StatusTarefa.PENDENTE, StatusTarefa.EM_ANDAMENTO, StatusTarefa.ATRASADA)
 
 
+def _chave_competencia(comp):
+    """'MM/AAAA' -> (ano, mês) comparável; None se o texto não for competência."""
+    try:
+        mes, ano = (int(x) for x in str(comp).strip().split("/"))
+        return (ano, mes)
+    except (ValueError, AttributeError):
+        return None
+
+
+def antes_do_inicio(empresa, competencia) -> bool:
+    """True se a competência é anterior ao início das obrigações da empresa.
+
+    Sem início cadastrado, ou competência ilegível, não corta: o corte é uma
+    decisão explícita, e na dúvida vale o comportamento de sempre."""
+    ini = _chave_competencia(getattr(empresa, "inicio_competencia", None))
+    comp = _chave_competencia(competencia)
+    return bool(ini and comp and comp < ini)
+
+
+def cancelar_antes_do_inicio(db: Session, empresa, usuario_id) -> int:
+    """Cancela, como "não se aplica", as tarefas EM ABERTO geradas por obrigação
+    cuja competência fica antes do início da empresa. Concluída não se toca, nem
+    tarefa avulsa (sem obrigação), que alguém criou à mão de propósito. Sem
+    commit, UPDATE de status e nunca DELETE. Devolve quantas mudaram."""
+    if not getattr(empresa, "inicio_competencia", None):
+        return 0
+    from datetime import datetime
+    agora = datetime.utcnow()
+    motivo = f"Antes do início das obrigações da empresa ({empresa.inicio_competencia})"
+    abertas = (db.query(Tarefa)
+               .filter(Tarefa.empresa_id == empresa.id,
+                       Tarefa.obrigacao_id.isnot(None),
+                       Tarefa.status.in_(ABERTAS)).all())
+    n = 0
+    for t in abertas:
+        if antes_do_inicio(empresa, t.competencia):
+            t.status = StatusTarefa.CANCELADA
+            t.nao_se_aplica = True
+            t.nao_se_aplica_motivo = motivo
+            t.nao_se_aplica_por_id = usuario_id
+            t.nao_se_aplica_em = agora
+            n += 1
+    return n
+
+
 def aplicar_excecao(db: Session, obrigacao_id: int, empresa_id: int,
                     motivo: str, usuario_id: int) -> tuple:
     """A obrigação não se aplica a esta empresa: cria a exceção e cancela as abertas.
@@ -498,6 +543,11 @@ def _criar_tarefa_se_nova(db: Session, o: Obrigacao, emp: Empresa,
     Ela existe porque tirar o fallback da obrigação ESCONDERIA o buraco de
     cadastro se ninguém contasse: antes, empresa sem responsável no setor
     herdava o da obrigação e a falta não aparecia em lugar nenhum."""
+    # Competência antes do início das obrigações da empresa → não gera. Fica
+    # aqui, no funil por onde passam a geração do mês, o cadastro da empresa e
+    # a cópia entre empresas, para nenhum caminho escapar do corte.
+    if antes_do_inicio(emp, competencia):
+        return False
     # Empresa não atende (não contratou) o setor desta obrigação → não gera.
     if not _empresa_atende(db, emp.id, o.setor_id):
         return False

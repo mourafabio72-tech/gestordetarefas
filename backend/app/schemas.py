@@ -103,6 +103,30 @@ class EmpresaBase(BaseModel):
     # Marco de fechamento contábil desta empresa (ver models.Empresa)
     fechamento_tipo: Optional[str] = None
     fechamento_dia: Optional[int] = None
+    # Início das obrigações: primeira competência atendida, gravada MM/AAAA.
+    inicio_competencia: Optional[str] = None
+
+    @field_validator("inicio_competencia", mode="before")
+    @classmethod
+    def _competencia_inicio(cls, v):
+        """Aceita MM/AAAA e AAAA-MM (o campo de mês do navegador), grava MM/AAAA."""
+        if v is None:
+            return None
+        texto = str(v).strip()
+        if not texto:
+            return None
+        import re
+        m = re.fullmatch(r"(\d{1,2})/(\d{4})", texto)
+        if m:
+            mes, ano = int(m.group(1)), int(m.group(2))
+        else:
+            m = re.fullmatch(r"(\d{4})-(\d{1,2})", texto)
+            if not m:
+                raise ValueError("Início das obrigações: use MM/AAAA, ex.: 01/2027")
+            ano, mes = int(m.group(1)), int(m.group(2))
+        if not (1 <= mes <= 12 and 2000 <= ano <= 2100):
+            raise ValueError("Início das obrigações: mês ou ano fora do intervalo")
+        return f"{mes:02d}/{ano:04d}"
 
     @field_validator("fechamento_dia", "fechamento_tipo", mode="before")
     @classmethod

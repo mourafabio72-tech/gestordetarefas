@@ -54,6 +54,7 @@ MIGRACOES = [
     ("setor_gestor_id", "ALTER TABLE setores ADD COLUMN gestor_id INTEGER REFERENCES usuarios(id)"),
     ("fechamento_tipo", "ALTER TABLE empresas ADD COLUMN fechamento_tipo VARCHAR(20)"),
     ("fechamento_dia", "ALTER TABLE empresas ADD COLUMN fechamento_dia INTEGER"),
+    ("inicio_competencia", "ALTER TABLE empresas ADD COLUMN inicio_competencia VARCHAR(7)"),
     ("ancora", "ALTER TABLE obrigacoes ADD COLUMN ancora VARCHAR(20)"),
     ("ancora_dias_antes", "ALTER TABLE obrigacoes ADD COLUMN ancora_dias_antes INTEGER DEFAULT 0"),
     ("ancora_tipo_dias", "ALTER TABLE obrigacoes ADD COLUMN ancora_tipo_dias VARCHAR(10) DEFAULT 'uteis'"),

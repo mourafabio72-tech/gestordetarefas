@@ -412,6 +412,7 @@ def create_empresa(
 def update_empresa(
     empresa_id: int,
     empresa: EmpresaCreate,
+    response: Response,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_perm("empresas", "editar"))
 ):
@@ -425,10 +426,19 @@ def update_empresa(
     for key, value in empresa.model_dump(exclude_unset=True).items():
         setattr(db_empresa, key, value)
 
+    # Início das obrigações: o que já foi gerado antes dele e segue em aberto
+    # vira "não se aplica". É o caso do cliente cadastrado hoje que só começa
+    # em janeiro: o cadastro gerou o mês corrente antes de alguém dizer isso.
+    from ..services import gerador
+    canceladas = gerador.cancelar_antes_do_inicio(db, db_empresa, current_user.id)
+    response.headers["X-Tarefas-Canceladas"] = str(canceladas)
+
     db.commit()
     db.refresh(db_empresa)
     log_event("EDICAO_REGISTRO_CRITICO", tabela="empresa",
-              alvo_id=db_empresa.id, razao_social=db_empresa.razao_social)
+              alvo_id=db_empresa.id, razao_social=db_empresa.razao_social,
+              inicio_competencia=db_empresa.inicio_competencia,
+              tarefas_canceladas=canceladas)
     return db_empresa
 
 @router.post("/{empresa_id}/bloquear", response_model=EmpresaResponse)

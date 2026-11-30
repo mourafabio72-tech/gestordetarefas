@@ -116,6 +116,11 @@ class Empresa(Base):
     # obrigação cai no prazo legal próprio, como sempre foi.
     fechamento_tipo = Column(String(20))   # dia_util|dia_fixo|ultimo_dia_util|primeiro_dia_util
     fechamento_dia = Column(Integer)       # qual dia (útil ou do mês), quando o tipo pede
+    # Primeira competência (MM/AAAA) em que o escritório responde pelas
+    # obrigações desta empresa. Cliente que entra hoje para assumir a partir de
+    # janeiro não pode ganhar as tarefas de novembro e dezembro. Vazio = sem
+    # corte, como sempre foi. Quem respeita é o gerador, em um ponto só.
+    inicio_competencia = Column(String(7))
     bloqueado = Column(Boolean, default=False)  # bloqueada -> tarefas somem, gerador ignora
     ativo = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
