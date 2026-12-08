@@ -1,0 +1,105 @@
+"""Vincula às obrigações do setor Cliente as mesmas empresas de uma obrigação
+modelo (padrão: a do setor Cliente que mais empresas alcança, o extrato
+bancário) e gera as tarefas da competência. Feito em 2026-12-08 porque quatro
+das cinco obrigações do setor Cliente estavam com 0 empresas e não entravam na
+cobrança.
+
+Rodar no console do serviço (EasyPanel), dentro de /app:
+
+  python console/vincular_setor_cliente.py                 só mostra (ensaio)
+  python console/vincular_setor_cliente.py --valendo       vincula e gera
+
+Opções:
+  --competencia 11/2026   competência das tarefas a gerar (padrão 11/2026)
+  --modelo extrato        trecho do nome da obrigação modelo
+
+Não mexe em exceção (empresa tirada de propósito continua fora), em matriz de
+setores nem em empresa antes do início das obrigações dela. Não apaga nada.
+"""
+import argparse, os, sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app.database import SessionLocal                                     # noqa: E402
+from app.models import Obrigacao                                          # noqa: E402
+from app.services import gerador as g                                     # noqa: E402
+from app.services.razao_social import chave, formatar                     # noqa: E402
+
+
+def _mes_entrega(o, competencia):
+    """Mês de entrega cuja competência é `competencia`, para esta obrigação."""
+    mm, aa = competencia.split("/")
+    total = int(aa) * 12 + int(mm) - 1 - g.deslocamento_competencia(o.competencia_ref)
+    a, m = divmod(total, 12)
+    return m + 1, a
+
+
+def executar(db, competencia="11/2026", modelo=None, valendo=False, saida=print):
+    cli = [o for o in db.query(Obrigacao).filter(Obrigacao.ativa == True).all()
+           if o.setor and chave(o.setor.nome) == "cliente"]
+    if not cli:
+        saida("Nenhuma obrigação ativa no setor Cliente."); return {"vinculos": 0, "criadas": 0}
+    alvo = {o.id: g.empresas_alvo(db, o) for o in cli}
+    if modelo:
+        cand = [o for o in cli if modelo.lower() in (o.nome + " " + (o.mininome or "")).lower()]
+        if not cand:
+            saida(f"Nenhuma obrigação do setor Cliente com \"{modelo}\" no nome."); return {"vinculos": 0, "criadas": 0}
+        ref = max(cand, key=lambda o: len(alvo[o.id]))
+    else:
+        ref = max(cli, key=lambda o: len(alvo[o.id]))
+    base = [e for e in alvo[ref.id] if g._empresa_atende(db, e.id, ref.setor_id)]
+    saida(f"Modelo: {ref.nome} ({len(base)} empresas)")
+    saida(f"Competência: {competencia}   Modo: {'VALENDO' if valendo else 'ensaio (nada muda)'}\n")
+
+    vinculos = criadas = 0
+    for o in sorted(cli, key=lambda o: o.nome.lower()):
+        if o.id == ref.id:
+            continue
+        mes, ano = _mes_entrega(o, competencia)
+        saida(f"== {o.nome}  (sentido {o.sentido or 'receber'}, alvo {o.alvo_modo or 'regra'}, "
+              f"hoje {len(alvo[o.id])} empresas, entrega {mes:02d}/{ano})")
+        if (o.sentido or "receber") != "receber":
+            saida("   ATENÇÃO: sentido não é Receber; a cobrança ignora. Troque na obrigação.")
+        if str(mes) not in g._csv_set(o.meses_ativos):
+            saida(f"   ATENÇÃO: mês {mes} não está nos meses ativos ({o.meses_ativos}); não gera.")
+        ja = {e.id for e in alvo[o.id]}
+        fora = g.excecoes_da(db, o)
+        novas = [e for e in base if e.id not in ja and e.id not in fora]
+        for e in base:
+            if e.id in fora:
+                saida(f"   fica fora (exceção): {formatar(e.razao_social)}")
+        for e in novas:
+            saida(f"   + {formatar(e.razao_social)}")
+        if not novas:
+            saida("   nada a vincular")
+        if valendo:
+            for e in novas:
+                o.empresas.append(e)
+            db.commit()
+            r = g.gerar_tarefas(db, mes, ano, [o.id], [e.id for e in base])
+            saida(f"   vinculadas {len(novas)}, tarefas criadas {r['criadas']}, já existiam {r['puladas']}")
+            if r.get("sem_responsavel"):
+                saida(f"   sem responsável: {', '.join(r['empresas_sem_responsavel'])}")
+            criadas += r["criadas"]
+        vinculos += len(novas)
+    saida(f"\nTotal: {vinculos} vínculo(s) {'feitos' if valendo else 'a fazer'}"
+          + (f", {criadas} tarefa(s) criada(s)." if valendo else ". Rode com --valendo para aplicar."))
+    if valendo:
+        from app.seguranca import log_event
+        log_event("CRIACAO_REGISTRO_CRITICO", tabela="obrigacao", lote=True,
+                  origem="console_vincular_setor_cliente", vinculos=vinculos, criadas=criadas)
+    return {"vinculos": vinculos, "criadas": criadas}
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--competencia", default="11/2026")
+    ap.add_argument("--modelo", default=None)
+    ap.add_argument("--valendo", action="store_true")
+    a = ap.parse_args()
+    db = SessionLocal()
+    try:
+        executar(db, a.competencia.strip(), a.modelo, a.valendo)
+    finally:
+        db.close()

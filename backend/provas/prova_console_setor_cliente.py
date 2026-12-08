@@ -1,0 +1,50 @@
+"""prova_console_setor_cliente.py: o script de console que vincula as
+obrigações do setor Cliente às empresas do modelo e gera as tarefas.
+Rodar:  python provas/prova_console_setor_cliente.py"""
+import os, sys, tempfile
+from pathlib import Path
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ)); sys.path.insert(0, str(RAIZ / "console"))
+os.environ.setdefault("DATABASE_URL", "sqlite:///" + tempfile.mktemp(suffix=".db"))
+
+from app.database import SessionLocal, Base, engine                      # noqa: E402
+from app.models import Empresa, Obrigacao, Tarefa, Setor, ObrigacaoExcecao  # noqa: E402
+import vincular_setor_cliente as v                                       # noqa: E402
+
+ok = True
+def check(nome, cond, extra=""):
+    global ok
+    print(("  OK   " if cond else "  FALHA ") + nome + (f"  {extra}" if extra else ""))
+    ok = ok and bool(cond)
+
+Base.metadata.create_all(bind=engine)
+db = SessionLocal()
+cli = Setor(nome="Cliente"); fis = Setor(nome="Fiscal"); db.add_all([cli, fis]); db.commit()
+a, b, c = (Empresa(razao_social=n, cnpj=f"0000000000000{i}", ativo=True, bloqueado=False)
+           for i, n in enumerate(["ALFA LTDA", "BETA LTDA", "GAMA LTDA"], 1))
+db.add_all([a, b, c]); db.commit()
+mod = Obrigacao(nome="extrato_banc", ativa=True, sentido="receber", setor_id=cli.id,
+                alvo_modo="vinculadas", competencia_ref="mes_anterior")
+mod.empresas = [a, b]
+comp = Obrigacao(nome="comprovantes", ativa=True, sentido="receber", setor_id=cli.id,
+                 alvo_modo="vinculadas", competencia_ref="mes_anterior")
+outra = Obrigacao(nome="DAS", ativa=True, sentido="entregar", setor_id=fis.id, alvo_modo="vinculadas")
+db.add_all([mod, comp, outra]); db.commit()
+db.add(ObrigacaoExcecao(obrigacao_id=comp.id, empresa_id=b.id)); db.commit()
+
+linhas = []
+r = v.executar(db, "11/2026", saida=linhas.append)
+check("ensaio não vincula", len(comp.empresas) == 0 and r["vinculos"] == 1)
+check("ensaio não cria tarefa", db.query(Tarefa).count() == 0)
+check("mostra a exceção", any("exceção" in l and "Beta" in l for l in linhas), str(linhas))
+r = v.executar(db, "11/2026", valendo=True, saida=linhas.append)
+db.refresh(comp)
+check("vincula só a Alfa", [e.id for e in comp.empresas] == [a.id])
+ts = db.query(Tarefa).filter(Tarefa.obrigacao_id == comp.id).all()
+check("gera a tarefa de 11/2026", len(ts) == 1 and ts[0].competencia == "11/2026", str([t.competencia for t in ts]))
+check("não toca outro setor", len(outra.empresas) == 0)
+check("não gera do modelo", db.query(Tarefa).filter(Tarefa.obrigacao_id == mod.id).count() == 0)
+r = v.executar(db, "11/2026", valendo=True, saida=linhas.append)
+check("rodar de novo não duplica", r["vinculos"] == 0 and r["criadas"] == 0)
+print("\nRESULTADO:", "TUDO OK" if ok else "HÁ FALHAS")
+sys.exit(0 if ok else 1)
