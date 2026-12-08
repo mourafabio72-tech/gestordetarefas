@@ -296,8 +296,8 @@ export const gruposAPI = {
 };
 
 export const cobrancaAPI = {
-  previa: (empresa_id) => api.get('/cobranca-cliente/previa', { params: empresa_id ? { empresa_id } : {} }),
-  enviar: (empresa_ids) => api.post('/cobranca-cliente/enviar', { empresa_ids }),
+  previa: (competencia) => api.get('/cobranca-cliente/previa', { params: competencia ? { competencia } : {} }),
+  enviar: (empresa_ids, competencia) => api.post('/cobranca-cliente/enviar', { empresa_ids, competencia: competencia || null }),
   ensaioRegua: () => api.get('/cobranca-cliente/regua/ensaio'),
 };
 

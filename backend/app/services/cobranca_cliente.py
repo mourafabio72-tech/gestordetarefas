@@ -64,7 +64,7 @@ def aguardando_cliente(t) -> bool:
             and bool(t.exige_documento) and not t.anexo_nome)
 
 
-def pendencias(db: Session, empresa_ids=None) -> dict:
+def pendencias(db: Session, empresa_ids=None, competencia: str = None) -> dict:
     """{empresa_id: [tarefas aguardando o cliente]}, só de empresa ativa e não bloqueada."""
     q = (db.query(Tarefa).join(Empresa, Empresa.id == Tarefa.empresa_id)
          .filter(Tarefa.status.in_(ABERTAS), Tarefa.obrigacao_id.isnot(None),
@@ -72,6 +72,9 @@ def pendencias(db: Session, empresa_ids=None) -> dict:
                  Empresa.ativo == True, Empresa.bloqueado != True))
     if empresa_ids:
         q = q.filter(Tarefa.empresa_id.in_(list(empresa_ids)))
+    # Recorte por competência ("cobrar só novembro"): o e-mail leva só ela.
+    if competencia:
+        q = q.filter(Tarefa.competencia == competencia.strip())
     saida = {}
     for t in q.all():
         if aguardando_cliente(t):
@@ -159,9 +162,9 @@ def _itens(db: Session, cfg: dict, tarefas: list) -> list:
              "prazo": prazo_do_cliente(t), "link": link_publico(cfg, t, db)} for t in tarefas]
 
 
-def previa(db: Session, empresa_ids=None) -> list:
+def previa(db: Session, empresa_ids=None, competencia: str = None) -> list:
     """O que sairia, por empresa, sem enviar nem criar link. Para a tela conferir."""
-    pend = pendencias(db, empresa_ids)
+    pend = pendencias(db, empresa_ids, competencia)
     hoje = hoje_local()
     saida = []
     for eid, tarefas in pend.items():
@@ -207,11 +210,11 @@ def cobrar_empresa(db: Session, empresa, tarefas: list, cfg: dict, origem: str,
     return {**base, "enviado": True, "emails": para}
 
 
-def cobrar(db: Session, empresa_ids: list, usuario_id=None) -> list:
+def cobrar(db: Session, empresa_ids: list, usuario_id=None, competencia: str = None) -> list:
     """Porta do botão: cobra as empresas escolhidas, com tudo o que está pendente."""
     cfg = cfgmod.carregar(db)
     return [cobrar_empresa(db, tarefas[0].empresa, tarefas, cfg, "manual", usuario_id)
-            for tarefas in pendencias(db, empresa_ids).values()]
+            for tarefas in pendencias(db, empresa_ids, competencia).values()]
 
 
 def _int(cfg, chave, padrao):

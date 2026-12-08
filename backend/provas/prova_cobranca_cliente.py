@@ -108,7 +108,18 @@ check("cobra a Alfa", any(x["empresa_id"] == a.id and x["enviado"] for x in r), 
 r = cob.regua(db)
 check("de novo no mesmo dia, não", all(x["empresa_id"] != a.id for x in r))
 
-print("\n=== 6. quando dispara ===")
+print("\n=== 6. recorte por competência ===")
+t10 = Tarefa(titulo="Extrato", empresa_id=a.id, obrigacao_id=receber.id, competencia="10/2026",
+             data_prazo=dia(-20), status=StatusTarefa.ATRASADA)
+db.add(t10); db.commit()
+check("sem recorte entra outubro", len(cob.pendencias(db)[a.id]) == 3)
+check("com 11/2026 só novembro", len(cob.pendencias(db, competencia="11/2026")[a.id]) == 2)
+check("10/2026 nada da Beta", b.id not in cob.pendencias(db, competencia="10/2026"))
+enviados.clear()
+cob.cobrar(db, [a.id], competencia="11/2026")
+check("e-mail de novembro sem outubro", "outubro" not in enviados[0]["texto"] and "novembro" in enviados[0]["texto"])
+
+print("\n=== 7. quando dispara ===")
 d = cob.dispara_hoje
 h = hoje
 check("3 dias antes", d(h + timedelta(days=3), h, 3, 3))

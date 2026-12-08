@@ -446,7 +446,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <CobrarClientes aberto={cobrar} onFechar={() => setCobrar(false)} />
+      <CobrarClientes aberto={cobrar} onFechar={() => setCobrar(false)} competencia={filtros.competencia} />
 
       <GraficoComAbas dados={dados} />
 

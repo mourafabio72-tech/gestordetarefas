@@ -8,7 +8,7 @@ Quem cobra precisa editar tarefas, e só alcança empresa onde ENXERGA tarefa
 (o mesmo escopo da listagem): o analista de um setor não dispara cobrança em
 cliente que não é dele. O usuário-cliente não entra.
 """
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -33,15 +33,16 @@ def _empresas_visiveis(db: Session, user: Usuario) -> set:
 
 class Envio(BaseModel):
     empresa_ids: List[int] = Field(..., min_length=1, max_length=200)
+    competencia: Optional[str] = Field(None, pattern=r"^\d{2}/\d{4}$")
 
 
 @router.get("/previa")
-def previa(empresa_id: int = None, db: Session = Depends(get_db),
+def previa(empresa_id: int = None, competencia: str = None, db: Session = Depends(get_db),
            current_user: Usuario = Depends(require_perm("tarefas", "editar"))):
     vis = _empresas_visiveis(db, current_user)
     alvo = [empresa_id] if empresa_id else list(vis)
     alvo = [e for e in alvo if e in vis]
-    return cob.previa(db, alvo) if alvo else []
+    return cob.previa(db, alvo, (competencia or '').strip() or None) if alvo else []
 
 
 @router.post("/enviar")
@@ -51,7 +52,7 @@ def enviar(body: Envio, db: Session = Depends(get_db),
     alvo = [e for e in set(body.empresa_ids) if e in vis]
     if not alvo:
         raise HTTPException(status_code=404, detail="Nada a cobrar nas empresas escolhidas.")
-    res = cob.cobrar(db, alvo, current_user.id)
+    res = cob.cobrar(db, alvo, current_user.id, body.competencia)
     return {"enviados": sum(1 for r in res if r.get("enviado")),
             "falhas": [r for r in res if not r.get("enviado")], "resultados": res}
 
