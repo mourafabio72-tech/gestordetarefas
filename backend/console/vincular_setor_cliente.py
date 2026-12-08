@@ -12,6 +12,9 @@ Rodar no console do serviço (EasyPanel), dentro de /app:
 Opções:
   --competencia 11/2026   competência das tarefas a gerar (padrão 11/2026)
   --modelo extrato        trecho do nome da obrigação modelo
+  --base matriz           em vez do modelo, toda empresa ativa que atende o setor
+                          Cliente na matriz (ou não tem matriz) recebe TODAS as
+                          obrigações filtradas por --so, o modelo incluído
   --so comprovantes       só as obrigações com esse trecho no nome (repete)
   --excluir teste         empresa com esse trecho na razão social fica fora (repete)
 
@@ -38,31 +41,39 @@ def _mes_entrega(o, competencia):
 
 
 def executar(db, competencia="11/2026", modelo=None, valendo=False, saida=print,
-             so=None, excluir=None):
+             so=None, excluir=None, base_modo="modelo"):
     cli = [o for o in db.query(Obrigacao).filter(Obrigacao.ativa == True).all()
            if o.setor and chave(o.setor.nome) == "cliente"]
     if not cli:
         saida("Nenhuma obrigação ativa no setor Cliente."); return {"vinculos": 0, "criadas": 0}
     alvo = {o.id: g.empresas_alvo(db, o) for o in cli}
-    if modelo:
+    if base_modo == "matriz":
+        from app.models import Empresa
+        ref = None
+        setor_id = cli[0].setor_id
+        base = [e for e in db.query(Empresa).filter(Empresa.ativo == True, Empresa.bloqueado != True)
+                .order_by(Empresa.razao_social).all() if g._empresa_atende(db, e.id, setor_id)]
+    elif modelo:
         cand = [o for o in cli if modelo.lower() in (o.nome + " " + (o.mininome or "")).lower()]
         if not cand:
             saida(f"Nenhuma obrigação do setor Cliente com \"{modelo}\" no nome."); return {"vinculos": 0, "criadas": 0}
         ref = max(cand, key=lambda o: len(alvo[o.id]))
     else:
         ref = max(cli, key=lambda o: len(alvo[o.id]))
-    base = [e for e in alvo[ref.id] if g._empresa_atende(db, e.id, ref.setor_id)]
+    if ref is not None:
+        base = [e for e in alvo[ref.id] if g._empresa_atende(db, e.id, ref.setor_id)]
     for x in (excluir or []):
         tirar = [e for e in base if x.lower() in (e.razao_social or "").lower()]
         for e in tirar:
             saida(f"Excluída: {formatar(e.razao_social)}")
         base = [e for e in base if e not in tirar]
-    saida(f"Modelo: {ref.nome} ({len(base)} empresas)")
+    saida(f"Modelo: {ref.nome} ({len(base)} empresas)" if ref is not None
+          else f"Base: matriz do setor Cliente ({len(base)} empresas)")
     saida(f"Competência: {competencia}   Modo: {'VALENDO' if valendo else 'ensaio (nada muda)'}\n")
 
     vinculos = criadas = 0
     for o in sorted(cli, key=lambda o: o.nome.lower()):
-        if o.id == ref.id:
+        if ref is not None and o.id == ref.id:
             continue
         if so and not any(x.lower() in (o.nome + " " + (o.mininome or "")).lower() for x in so):
             continue
@@ -108,10 +119,11 @@ if __name__ == "__main__":
     ap.add_argument("--modelo", default=None)
     ap.add_argument("--valendo", action="store_true")
     ap.add_argument("--so", action="append")
+    ap.add_argument("--base", default="modelo", choices=["modelo", "matriz"])
     ap.add_argument("--excluir", action="append")
     a = ap.parse_args()
     db = SessionLocal()
     try:
-        executar(db, a.competencia.strip(), a.modelo, a.valendo, so=a.so, excluir=a.excluir)
+        executar(db, a.competencia.strip(), a.modelo, a.valendo, so=a.so, excluir=a.excluir, base_modo=a.base)
     finally:
         db.close()

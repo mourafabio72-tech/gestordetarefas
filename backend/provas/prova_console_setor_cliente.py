@@ -52,5 +52,16 @@ check("--so filtra obrigação", not any(l.startswith("== ") for l in l2))
 l3 = []
 v.executar(db, "11/2026", saida=l3.append, excluir=["alfa"])
 check("--excluir tira a empresa", any("Excluída: Alfa" in l for l in l3) and not any("+ Alfa" in l for l in l3))
+from app.models import EmpresaSetorResponsavel
+db.add(EmpresaSetorResponsavel(empresa_id=c.id, setor_id=fis.id)); db.commit()   # Gama: só Fiscal
+d = Empresa(razao_social="DELTA LTDA", cnpj="00000000000004", ativo=True, bloqueado=False)
+db.add(d); db.commit()                                                        # Delta: sem matriz
+l4 = []
+r = v.executar(db, "11/2026", saida=l4.append, base_modo="matriz", valendo=True)
+db.refresh(mod)
+check("matriz: Delta sem matriz entra", d in mod.empresas, str(l4))
+check("matriz: Gama só Fiscal fica fora", c not in mod.empresas)
+check("matriz: o modelo também recebe", any(l.startswith("== extrato_banc") for l in l4))
+check("matriz: exceção respeitada", b not in comp.empresas)
 print("\nRESULTADO:", "TUDO OK" if ok else "HÁ FALHAS")
 sys.exit(0 if ok else 1)
