@@ -46,5 +46,11 @@ check("não toca outro setor", len(outra.empresas) == 0)
 check("não gera do modelo", db.query(Tarefa).filter(Tarefa.obrigacao_id == mod.id).count() == 0)
 r = v.executar(db, "11/2026", valendo=True, saida=linhas.append)
 check("rodar de novo não duplica", r["vinculos"] == 0 and r["criadas"] == 0)
+l2 = []
+v.executar(db, "11/2026", saida=l2.append, so=["nada-casa"])
+check("--so filtra obrigação", not any(l.startswith("== ") for l in l2))
+l3 = []
+v.executar(db, "11/2026", saida=l3.append, excluir=["alfa"])
+check("--excluir tira a empresa", any("Excluída: Alfa" in l for l in l3) and not any("+ Alfa" in l for l in l3))
 print("\nRESULTADO:", "TUDO OK" if ok else "HÁ FALHAS")
 sys.exit(0 if ok else 1)
