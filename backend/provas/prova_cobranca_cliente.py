@@ -145,5 +145,20 @@ check("3 dias atrasada", d(h - timedelta(days=3), h, 3, 3))
 check("1 dia atrasada não", not d(h - timedelta(days=1), h, 3, 3))
 check("intervalo 0 não insiste", not d(h - timedelta(days=3), h, 3, 0))
 
+print("\n=== 8. catálogo do setor Cliente, com motivo ===")
+vazia = Obrigacao(nome="Comprovantes de pagamento", ativa=True, sentido="receber",
+                  setor_id=cliente.id, alvo_modo="vinculadas")
+semtarefa = Obrigacao(nome="Cálculo CMV", ativa=True, sentido="receber", setor_id=cliente.id)
+enviar_cli = Obrigacao(nome="Aviso ao cliente", ativa=True, sentido="entregar", setor_id=cliente.id)
+db.add_all([vazia, semtarefa, enviar_cli]); db.commit()
+cat = {c["id"]: c for c in cob.obrigacoes_do_cliente(db, competencia="11/2026")}
+check("só do setor Cliente", calc.id not in cat and receber.id in cat)
+check("com pendência, sem motivo", cat[receber.id]["motivo"] is None and cat[receber.id]["aguardando"] >= 1)
+check("sem vínculo diz isso", cat[vazia.id]["motivo"] == "nenhuma empresa vinculada")
+check("sem tarefa diz o mês", cat[semtarefa.id]["motivo"] == "nenhuma tarefa gerada em 11/2026")
+check("sentido errado aparece", "não é documento pedido" in cat[enviar_cli.id]["motivo"])
+check("escopo: empresa fora do alcance não conta",
+      cob.obrigacoes_do_cliente(db, [], "11/2026")[0]["tarefas"] == 0)
+
 print("\nRESULTADO:", "TUDO OK" if ok else "HÁ FALHAS")
 sys.exit(0 if ok else 1)

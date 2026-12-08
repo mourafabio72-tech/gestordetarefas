@@ -2,6 +2,7 @@
 
   GET  /api/cobranca-cliente/previa[?empresa_id=]   o que sairia, por empresa
   POST /api/cobranca-cliente/enviar {empresa_ids}   envia, um e-mail por empresa
+  GET  /api/cobranca-cliente/obrigacoes[?competencia=]  todas do setor Cliente
   GET  /api/cobranca-cliente/regua/ensaio           o que a régua mandaria hoje
 
 Quem cobra precisa editar tarefas, e só alcança empresa onde ENXERGA tarefa
@@ -47,6 +48,14 @@ def previa(empresa_id: int = None, competencia: str = None, db: Session = Depend
     alvo = [empresa_id] if empresa_id else list(vis)
     alvo = [e for e in alvo if e in vis]
     return cob.previa(db, alvo, (competencia or '').strip() or None) if alvo else []
+
+
+@router.get("/obrigacoes")
+def obrigacoes(competencia: str = None, db: Session = Depends(get_db),
+               current_user: Usuario = Depends(require_perm("tarefas", "editar"))):
+    """As obrigações do setor Cliente, com o motivo de quem não tem pendência."""
+    vis = _empresas_visiveis(db, current_user)
+    return cob.obrigacoes_do_cliente(db, vis, (competencia or '').strip() or None)
 
 
 @router.post("/enviar")

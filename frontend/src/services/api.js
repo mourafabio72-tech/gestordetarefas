@@ -299,6 +299,7 @@ export const cobrancaAPI = {
   previa: (competencia) => api.get('/cobranca-cliente/previa', { params: competencia ? { competencia } : {} }),
   enviar: (empresa_ids, competencia, obrigacao_ids, obrigacoes_vistas) => api.post('/cobranca-cliente/enviar',
     { empresa_ids, competencia: competencia || null, obrigacao_ids, obrigacoes_vistas }),
+  obrigacoes: (competencia) => api.get('/cobranca-cliente/obrigacoes', { params: competencia ? { competencia } : {} }),
   ensaioRegua: () => api.get('/cobranca-cliente/regua/ensaio'),
 };
 

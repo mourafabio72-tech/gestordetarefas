@@ -18,6 +18,8 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
   const [busca, setBusca] = useState('');
   // Obrigações que entram no e-mail. Começa pela marcação gravada nelas.
   const [obrigOk, setObrigOk] = useState(new Set());
+  // Todas as obrigações do setor Cliente, inclusive as sem pendência (com o motivo).
+  const [catalogo, setCatalogo] = useState([]);
   const compValida = COMP.test((competencia || '').trim());
 
   useEffect(() => {
@@ -34,6 +36,10 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
         setObrigOk(ok);
       })
       .catch((e) => setErro(mensagemDeErro(e, 'Não foi possível carregar as pendências')));
+    setCatalogo([]);
+    cobrancaAPI.obrigacoes(compValida ? competencia : undefined)
+      .then(({ data }) => setCatalogo(data))
+      .catch(() => setCatalogo([]));
   }, [aberto, competencia]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!aberto) return null;
@@ -124,12 +130,12 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
           {linhas && linhas.length === 0 && (
             <p className="text-sm text-gray-500">Nenhum documento aguardando cliente no seu alcance.</p>
           )}
-          {obrigacoes.length > 0 && (
+          {(obrigacoes.length > 0 || catalogo.length > 0) && (
             <div className="mb-4 p-3 rounded-lg border border-gray-200 bg-gray-50">
-              <p className="text-sm font-medium text-gray-700">Obrigações que o cliente envia</p>
+              <p className="text-sm font-medium text-gray-700">Obrigações que o cliente envia (setor Cliente)</p>
               <p className="text-xs text-gray-500 mb-2">
-                Desmarque o que a equipe produz e não se pede ao cliente. A escolha fica gravada na
-                obrigação e vale para a próxima cobrança e para a régua.
+                Desmarque o que não quer pedir agora. A escolha fica gravada na obrigação e vale para a
+                próxima cobrança e para a régua. Em cinza, as que não têm nada a cobrar, com o motivo.
               </p>
               <div className="grid sm:grid-cols-2 gap-x-4 gap-y-1">
                 {obrigacoes.map((o) => (
@@ -141,6 +147,16 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
                   </label>
                 ))}
               </div>
+              {catalogo.filter((c) => !porId[c.id]).length > 0 && (
+                <ul className="mt-2 pt-2 border-t border-gray-200 space-y-0.5">
+                  {catalogo.filter((c) => !porId[c.id]).map((c) => (
+                    <li key={c.id} className="text-sm text-gray-400 flex flex-wrap gap-x-2">
+                      <span className="truncate" title={c.nome}>{c.nome}</span>
+                      <span className="text-xs">({c.motivo || 'sem pendência no seu alcance'})</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
           {linhas && linhas.length > 0 && (

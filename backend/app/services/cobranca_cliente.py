@@ -116,6 +116,44 @@ def pendencias(db: Session, empresa_ids=None, competencia: str = None,
     return saida
 
 
+def obrigacoes_do_cliente(db: Session, empresa_ids=None, competencia: str = None) -> list:
+    """Todas as obrigações ativas do setor Cliente, com quantas tarefas cada uma
+    tem no recorte e, quando nada aguarda o cliente, o MOTIVO. Existe porque a
+    janela só mostrava obrigação com pendência, e a que não gerou tarefa sumia
+    sem explicação (2026-12-08)."""
+    from ..models import Obrigacao
+    from .razao_social import chave
+    saida = []
+    for o in db.query(Obrigacao).filter(Obrigacao.ativa != False).all():
+        if not (o.setor and chave(o.setor.nome) == "cliente"):
+            continue
+        q = db.query(Tarefa).filter(Tarefa.obrigacao_id == o.id)
+        if empresa_ids is not None:
+            q = q.filter(Tarefa.empresa_id.in_(list(empresa_ids)))
+        if competencia:
+            q = q.filter(Tarefa.competencia == competencia.strip())
+        tarefas = q.all()
+        aguardam = sum(1 for t in tarefas if t.status in ABERTAS and not t.anexo_nome)
+        quando = f" em {competencia}" if competencia else ""
+        sentido = o.sentido or "receber"
+        if sentido != "receber":
+            motivo = f"sentido \"{sentido}\": não é documento pedido ao cliente"
+        elif not tarefas:
+            if (o.alvo_modo or "regra") == "vinculadas" and not o.empresas:
+                motivo = "nenhuma empresa vinculada"
+            else:
+                motivo = f"nenhuma tarefa gerada{quando}"
+        elif not aguardam:
+            motivo = f"tudo recebido{quando}"
+        else:
+            motivo = None
+        saida.append({"id": o.id, "nome": (o.mininome or "").strip() or o.nome,
+                      "tarefas": len(tarefas), "aguardando": aguardam, "motivo": motivo,
+                      "cobrar": o.cobrar_cliente is not False})
+    saida.sort(key=lambda x: x["nome"].lower())
+    return saida
+
+
 def emails_da_empresa(db: Session, empresa) -> list:
     from .whatsapp import destinatarios_da_empresa
     return [d["endereco"] for d in destinatarios_da_empresa(db, empresa) if d["canal"] == "email"]
