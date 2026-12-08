@@ -295,6 +295,12 @@ export const gruposAPI = {
   delete: (slug) => api.delete(`/grupos/${slug}`),
 };
 
+export const cobrancaAPI = {
+  previa: (empresa_id) => api.get('/cobranca-cliente/previa', { params: empresa_id ? { empresa_id } : {} }),
+  enviar: (empresa_ids) => api.post('/cobranca-cliente/enviar', { empresa_ids }),
+  ensaioRegua: () => api.get('/cobranca-cliente/regua/ensaio'),
+};
+
 export const painelAPI = {
   get: (params) => api.get('/painel', { params }),
 };

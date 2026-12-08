@@ -356,6 +356,10 @@ class Tarefa(Base):
     protocolo_entrega = Column(String(120))
     data_entrega = Column(DateTime(timezone=True))
     anexo_nome = Column(String(200))
+    # Cobrança ao cliente por e-mail do documento que falta
+    # (services/cobranca_cliente.py): quando foi a última e quantas já foram.
+    cobrado_em = Column(DateTime(timezone=True))
+    cobrancas = Column(Integer, default=0)
     upload_token = Column(String(64), unique=True, index=True)  # link público de envio do comprovante
     # Documento que o ESCRITÓRIO entrega ao cliente (guia, boleto, relatório).
     # Campo separado do `anexo_nome` de propósito: um é o que entra, outro é o

@@ -57,6 +57,22 @@ def scheduled_hub_recebidos():
         db.close()
 
 
+def scheduled_cobranca_cliente():
+    """Régua de cobrança ao cliente. Função comum (o SMTP é bloqueante): o
+    AsyncIOScheduler a roda numa thread, sem travar a API."""
+    from ..database import SessionLocal
+    from .cobranca_cliente import regua
+    db = SessionLocal()
+    try:
+        r = regua(db)
+        if r:
+            logger.info(f"[cobranca] {sum(1 for x in r if x.get('enviado'))} de {len(r)} empresa(s) cobrada(s).")
+    except Exception as e:
+        logger.error(f"Erro na cobrança ao cliente: {type(e).__name__}")
+    finally:
+        db.close()
+
+
 def _cron(hour: int, minute: int, day=None) -> CronTrigger:
     kw = dict(hour=hour, minute=minute)
     if day is not None:
@@ -89,6 +105,11 @@ def _agendar_alertas(cfg: dict):
         for hh, mm in _parse_horarios(cfg.get(f"horarios_{faixa}", "")):
             scheduler.add_job(scheduled_check, _cron(hh, mm), args=[faixa],
                               id=f"alerta_{faixa}_{hh:02d}{mm:02d}", replace_existing=True)
+    # Cobrança ao cliente: um horário só, todo dia. O job existe sempre; a
+    # chave `cobranca_cliente_ativo` é lida na hora de rodar.
+    for hh, mm in (_parse_horarios(cfg.get("cobranca_cliente_horario", "")) or [(8, 30)])[:1]:
+        scheduler.add_job(scheduled_cobranca_cliente, _cron(hh, mm), id="alerta_cobranca_cliente",
+                          replace_existing=True)
 
 
 def _cfg():

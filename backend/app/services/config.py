@@ -24,6 +24,12 @@ DEFAULTS = {
     # Desligado por padrão: avisar o cliente é decisão de relacionamento, não de
     # controle interno, e ligado sem querer manda mensagem para cliente real.
     "alert_cliente": os.getenv("ALERT_CLIENTE", "0"),
+    # Régua de cobrança ao cliente do documento que falta (cobranca_cliente.py).
+    # Desligada pelo mesmo motivo: ligada sem querer manda e-mail a cliente real.
+    "cobranca_cliente_ativo": "0",
+    "cobranca_cliente_horario": "08:30",
+    "cobranca_dias_antes": "3",          # cobra N dias antes do prazo (0 = não)
+    "cobranca_intervalo_atraso": "3",    # atrasada: a cada M dias (0 = não insiste)
     # Um horário por FAIXA de urgência, não um horário para tudo. Cada faixa
     # tem cadência natural própria: planejamento de manhã, o que vence hoje com
     # insistência, e o atrasado uma vez por dia, martelar o atrasado quatro

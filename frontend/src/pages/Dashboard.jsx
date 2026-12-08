@@ -4,6 +4,8 @@ import { painelAPI, empresasAPI, setoresAPI, usuariosAPI } from '../services/api
 import { mensagemDeErro } from '../services/erroApi';
 import { formatarRazaoSocial } from './razaoSocial';
 import PergunteIA from '../components/PergunteIA';
+import CobrarClientes from '../components/CobrarClientes';
+import { useAuth } from '../contexts/AuthContext';
 import { SITUACOES, DIMENSOES, percentuais, linhasMapa, barras, arcosRosca, diaMes,
   pontualidade, haQuantosDias, roscasPorLinha, urlTarefas, fundoDoTom, corDoSetor, TONS,
   filtrosVazios, paraConsulta, temFiltroAtivo } from './painelDados';
@@ -29,7 +31,7 @@ function Campo({ rotulo, largura = '', children }) {
 // Cada número é uma porta para a lista, não um enfeite: quem lê "2 atrasadas"
 // quer ver QUAIS são as duas. O recorte viaja na URL e a tela de Tarefas abre
 // já filtrada pelo mesmo critério que o painel usou para contar.
-function CardNum({ valor, texto, tom = 'base', icone: Icone, titulo, para }) {
+function CardNum({ valor, texto, tom = 'base', icone: Icone, titulo, para, onClick }) {
   if (!valor) return null;
   const cor = (TONS[tom] || TONS.base).forte;
   const corpo = (
@@ -43,6 +45,14 @@ function CardNum({ valor, texto, tom = 'base', icone: Icone, titulo, para }) {
   );
   const base = 'min-w-[88px] px-2.5 py-2 rounded-lg border';
   const estilo = { background: fundoDoTom(tom), borderColor: (TONS[tom] || TONS.base).suave || '#e6dfd0' };
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} title={titulo} style={estilo}
+        className={`${base} text-left hover:shadow-sm hover:brightness-[0.985] transition`}>
+        {corpo}
+      </button>
+    );
+  }
   return para ? (
     <Link to={para} title={titulo || `Ver ${texto}`} style={estilo}
       className={`${base} hover:shadow-sm hover:brightness-[0.985] transition`}>
@@ -308,6 +318,9 @@ export default function Dashboard() {
   // Próximas do vencimento abre com 10 e cresce de 10 em 10. Filtro novo
   // volta para 10: a lista mudou, e a pessoa recomeça pelo topo.
   const [vistas, setVistas] = useState(10);
+  const [cobrar, setCobrar] = useState(false);
+  const { user } = useAuth();
+  const podeCobrar = user?.permissoes_efetivas?.tarefas === 'editar' && user?.tipo !== 'cliente';
 
   useEffect(() => {
     (async () => {
@@ -414,7 +427,10 @@ export default function Dashboard() {
             para={link({ alerta: 'aberta', multa: '1' })}
             titulo="Em aberto cuja obrigação gera multa se perder o prazo" />
           <CardNum valor={r.aguardando_cliente} texto="esperam doc." tom="base" icone={Inbox}
-            titulo="Sem o documento que o cliente precisa enviar. Some na coluna Cliente do gráfico" />
+            onClick={podeCobrar ? () => setCobrar(true) : undefined}
+            titulo={podeCobrar
+              ? 'Sem o documento que o cliente precisa enviar. Clique para cobrar os clientes por e-mail'
+              : 'Sem o documento que o cliente precisa enviar. Some na coluna Cliente do gráfico'} />
           <CardNum valor={r.nao_abertas} texto="não abertas" tom="base" icone={Send}
             titulo="Enviado ao cliente e ainda não baixado. Some na coluna Cliente do gráfico" />
           {pont && (
@@ -429,6 +445,8 @@ export default function Dashboard() {
           )}
         </div>
       </div>
+
+      <CobrarClientes aberto={cobrar} onFechar={() => setCobrar(false)} />
 
       <GraficoComAbas dados={dados} />
 

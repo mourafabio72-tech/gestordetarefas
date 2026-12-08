@@ -197,6 +197,26 @@ export default function Notificacoes() {
           </div>
         </div>
 
+        {/* Cobrança ao cliente */}
+        <div className="card">
+          <div className="flex items-center gap-2 mb-1"><Mail size={18} className="text-primary-700" /><h2 className="font-semibold">Cobrança ao cliente por e-mail</h2></div>
+          <p className="text-xs text-gray-500 mb-4">
+            Cobra do cliente o documento que ele ainda não mandou (o card "esperam doc." do Painel).
+            Um e-mail por empresa, com a lista e o link de envio de cada documento, para os e-mails do
+            cadastro da empresa e dos usuários-cliente. No máximo um por empresa por dia, contando a
+            cobrança feita pelo botão. O botão no Painel funciona com a régua ligada ou desligada.
+          </p>
+          <Toggle chave="cobranca_cliente_ativo" label="Régua automática ligada (e-mail para cliente real)" />
+          <div className="grid grid-cols-3 gap-4 mt-4">
+            <Campo chave="cobranca_cliente_horario" label="Horário" ph="08:30" hint="Uma vez por dia." />
+            <Campo chave="cobranca_dias_antes" label="Dias antes do prazo" tipo="number" hint="Cobra neste dia e no dia do prazo. 0 = só no dia." />
+            <Campo chave="cobranca_intervalo_atraso" label="Atrasada: a cada N dias" tipo="number" hint="0 = não insiste depois do prazo." />
+          </div>
+          <p className="text-xs text-gray-400 mt-2">
+            O prazo é o prazo interno da tarefa, e, sem ele, o vencimento.
+          </p>
+        </div>
+
         {/* E-mail */}
         <div className="card">
           <div className="flex items-center justify-between mb-4">

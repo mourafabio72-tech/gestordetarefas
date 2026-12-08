@@ -1,0 +1,122 @@
+"""
+prova_cobranca_cliente.py: cobrança por e-mail ao cliente do documento que falta.
+
+  · cobra só o que o Painel chama de "Aguardando cliente";
+  · um e-mail por empresa, com todas as pendências e o link de cada uma;
+  · destino = e-mails da ficha da empresa + usuários-cliente;
+  · a régua dispara N dias antes, no dia, e atrasada a cada M dias,
+    no máximo uma vez por empresa por dia, e não roda desligada.
+
+O envio de e-mail é trocado por uma função falsa: nada sai da máquina.
+Rodar:  python provas/prova_cobranca_cliente.py
+"""
+import os, sys, tempfile
+from datetime import datetime, timedelta
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+os.environ.setdefault("DATABASE_URL", "sqlite:///" + tempfile.mktemp(suffix=".db"))
+
+from app.database import SessionLocal, Base, engine                       # noqa: E402
+from app.models import Empresa, Obrigacao, Tarefa, StatusTarefa, Usuario  # noqa: E402
+from app.services import cobranca_cliente as cob                         # noqa: E402
+from app.services import config as cfgmod                                 # noqa: E402
+
+ok = True
+def check(nome, cond, extra=""):
+    global ok
+    print(("  OK   " if cond else "  FALHA ") + nome + (f"  {extra}" if extra else ""))
+    ok = ok and bool(cond)
+
+enviados = []
+def falso(to, subject, body, cfg, anexos=None, html=None, imagens=None):
+    enviados.append({"to": to, "assunto": subject, "texto": body, "html": html})
+    return {"success": True}
+cob.send_email = falso
+
+Base.metadata.create_all(bind=engine)
+db = SessionLocal()
+cfgmod.salvar(db, {"public_url": "https://tareffas.exemplo"})
+
+hoje = cob.hoje_local()
+def dia(n):
+    return datetime.combine(hoje + timedelta(days=n), datetime.min.time())
+
+receber = Obrigacao(nome="Extrato bancário", mininome="Extrato", ativa=True, sentido="receber",
+                    exige_documento=True)
+entregar = Obrigacao(nome="DAS", ativa=True, sentido="entregar", exige_documento=True)
+interna = Obrigacao(nome="Conciliar", ativa=True, sentido="interna")
+a = Empresa(razao_social="Cliente Alfa Ficticio", email="alfa@exemplo.com; socio@exemplo.com", ativo=True)
+b = Empresa(razao_social="Cliente Beta Ficticio", email="", ativo=True)
+c = Empresa(razao_social="Cliente Bloqueado Ficticio", email="c@exemplo.com", ativo=True, bloqueado=True)
+db.add_all([receber, entregar, interna, a, b, c]); db.commit()
+db.add(Usuario(nome="Usuária Cliente", email="contato@exemplo.com", senha_hash="x",
+               tipo="cliente", empresa_id=a.id, ativo=True))
+
+def T(emp, o, prazo, **kw):
+    t = Tarefa(titulo=o.nome, empresa_id=emp.id, obrigacao_id=o.id, competencia="11/2026",
+               data_prazo=dia(prazo), status=kw.pop("status", StatusTarefa.PENDENTE), **kw)
+    db.add(t); return t
+
+a1 = T(a, receber, 3)                                  # entra
+a2 = T(a, receber, -1, status=StatusTarefa.ATRASADA)   # entra
+T(a, receber, 5, anexo_nome="x.pdf")                   # já mandou: fora
+T(a, receber, 3, status=StatusTarefa.CONCLUIDA)        # concluída: fora
+T(a, entregar, 3)                                      # entregar: fora
+T(a, interna, 3)                                       # interna: fora
+b1 = T(b, receber, 0)                                  # sem e-mail
+T(c, receber, 0)                                       # bloqueada: fora
+db.commit()
+
+print("\n=== 1. só o que aguarda o cliente ===")
+p = cob.pendencias(db)
+check("Alfa com 2 pendências", len(p.get(a.id, [])) == 2, str([t.id for t in p.get(a.id, [])]))
+check("bloqueada fora", c.id not in p)
+check("atrasada primeiro", p[a.id][0].id == a2.id)
+
+print("\n=== 2. destinatários: ficha da empresa + usuário-cliente ===")
+em = cob.emails_da_empresa(db, a)
+check("três e-mails", sorted(em) == ["alfa@exemplo.com", "contato@exemplo.com", "socio@exemplo.com"], str(em))
+
+print("\n=== 3. botão: um e-mail por empresa, com link de cada pendência ===")
+res = cob.cobrar(db, [a.id, b.id], usuario_id=None)
+check("um e-mail só (Beta sem e-mail)", len(enviados) == 1, str(len(enviados)))
+check("Beta volta com o motivo", any(r["empresa_id"] == b.id and not r["enviado"]
+                                     and "sem e-mail" in r["motivo"] for r in res))
+txt = enviados[0]["texto"]
+check("usa o mininome", "Extrato" in txt)
+check("dois links de envio", txt.count("https://tareffas.exemplo/enviar/") == 2)
+check("marca o atrasado", "atrasado" in txt)
+check("assunto conta 2", "2 documentos pendentes" in enviados[0]["assunto"], enviados[0]["assunto"])
+db.refresh(a1)
+check("registrou na tarefa", a1.cobrancas == 1 and a1.cobrado_em is not None)
+
+print("\n=== 4. régua desligada não manda nada ===")
+enviados.clear()
+check("vazia", cob.regua(db) == [] and not enviados)
+
+print("\n=== 5. régua ligada: no máximo uma vez por dia ===")
+cfgmod.salvar(db, {"cobranca_cliente_ativo": "1"})
+r = cob.regua(db)
+check("Alfa já cobrada hoje (manual conta)", all(x["empresa_id"] != a.id for x in r), str(r))
+for t in p[a.id]:
+    t.cobrado_em = dia(-1)
+db.commit()
+r = cob.regua(db)
+check("cobra a Alfa", any(x["empresa_id"] == a.id and x["enviado"] for x in r), str(r))
+r = cob.regua(db)
+check("de novo no mesmo dia, não", all(x["empresa_id"] != a.id for x in r))
+
+print("\n=== 6. quando dispara ===")
+d = cob.dispara_hoje
+h = hoje
+check("3 dias antes", d(h + timedelta(days=3), h, 3, 3))
+check("2 dias antes não", not d(h + timedelta(days=2), h, 3, 3))
+check("no dia", d(h, h, 3, 3))
+check("3 dias atrasada", d(h - timedelta(days=3), h, 3, 3))
+check("1 dia atrasada não", not d(h - timedelta(days=1), h, 3, 3))
+check("intervalo 0 não insiste", not d(h - timedelta(days=3), h, 3, 0))
+
+print("\nRESULTADO:", "TUDO OK" if ok else "HÁ FALHAS")
+sys.exit(0 if ok else 1)
