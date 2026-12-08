@@ -19,7 +19,7 @@ sys.path.insert(0, str(RAIZ))
 os.environ.setdefault("DATABASE_URL", "sqlite:///" + tempfile.mktemp(suffix=".db"))
 
 from app.database import SessionLocal, Base, engine                       # noqa: E402
-from app.models import Empresa, Obrigacao, Tarefa, StatusTarefa, Usuario  # noqa: E402
+from app.models import Empresa, Obrigacao, Tarefa, StatusTarefa, Usuario, Setor  # noqa: E402
 from app.services import cobranca_cliente as cob                         # noqa: E402
 from app.services import config as cfgmod                                 # noqa: E402
 
@@ -43,14 +43,18 @@ hoje = cob.hoje_local()
 def dia(n):
     return datetime.combine(hoje + timedelta(days=n), datetime.min.time())
 
+cliente = Setor(nome="Cliente"); fiscal = Setor(nome="Fiscal")
+db.add_all([cliente, fiscal]); db.commit()
 receber = Obrigacao(nome="Extrato bancário", mininome="Extrato", ativa=True, sentido="receber",
-                    exige_documento=True)
+                    setor_id=cliente.id)
+calc = Obrigacao(nome="calc_irrf_ret", ativa=True, sentido="receber", exige_documento=True,
+                 setor_id=fiscal.id)
 entregar = Obrigacao(nome="DAS", ativa=True, sentido="entregar", exige_documento=True)
 interna = Obrigacao(nome="Conciliar", ativa=True, sentido="interna")
 a = Empresa(razao_social="Cliente Alfa Ficticio", email="alfa@exemplo.com; socio@exemplo.com", ativo=True)
 b = Empresa(razao_social="Cliente Beta Ficticio", email="", ativo=True)
 c = Empresa(razao_social="Cliente Bloqueado Ficticio", email="c@exemplo.com", ativo=True, bloqueado=True)
-db.add_all([receber, entregar, interna, a, b, c]); db.commit()
+db.add_all([receber, calc, entregar, interna, a, b, c]); db.commit()
 db.add(Usuario(nome="Usuária Cliente", email="contato@exemplo.com", senha_hash="x",
                tipo="cliente", empresa_id=a.id, ativo=True))
 
@@ -65,6 +69,7 @@ T(a, receber, 5, anexo_nome="x.pdf")                   # já mandou: fora
 T(a, receber, 3, status=StatusTarefa.CONCLUIDA)        # concluída: fora
 T(a, entregar, 3)                                      # entregar: fora
 T(a, interna, 3)                                       # interna: fora
+T(a, calc, 3)                                          # Fiscal: fora por padrão
 b1 = T(b, receber, 0)                                  # sem e-mail
 T(c, receber, 0)                                       # bloqueada: fora
 db.commit()
@@ -74,6 +79,14 @@ p = cob.pendencias(db)
 check("Alfa com 2 pendências", len(p.get(a.id, [])) == 2, str([t.id for t in p.get(a.id, [])]))
 check("bloqueada fora", c.id not in p)
 check("atrasada primeiro", p[a.id][0].id == a2.id)
+
+check("cálculo do Fiscal fora por padrão", all(t.obrigacao_id != calc.id for t in p[a.id]))
+check("mas aparece na prévia, desmarcado", any(not x["cobrar"] for l in cob.previa(db) for x in l["tarefas"]))
+check("escolha da janela vence", len(cob.pendencias(db, [a.id], obrigacao_ids={calc.id})[a.id]) == 1)
+check("gravar desmarca e marca", cob.gravar_cobraveis(db, [receber.id, calc.id], [calc.id]) == 2
+      and len(cob.pendencias(db)[a.id]) == 1)
+cob.gravar_cobraveis(db, [receber.id, calc.id], [receber.id])
+check("e volta", len(cob.pendencias(db)[a.id]) == 2)
 
 print("\n=== 2. destinatários: ficha da empresa + usuário-cliente ===")
 em = cob.emails_da_empresa(db, a)

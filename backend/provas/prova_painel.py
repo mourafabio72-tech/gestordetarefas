@@ -137,15 +137,19 @@ checa("401 ou 403", client.get("/api/painel").status_code in (401, 403))
 
 print("\n8. Atraso tem dono: travado no cliente x travado aqui dentro")
 db = SessionLocal()
-receber = Obrigacao(nome="DAS", sentido="receber", exige_documento=True)
+# O cliente entrega o que é do setor Cliente (2026-12-08): obrigação de
+# receber de outro setor (cálculo que a equipe produz) não conta.
+setor_cli = Setor(nome="Cliente"); db.add(setor_cli); db.commit()
+receber = Obrigacao(nome="Extrato", sentido="receber", exige_documento=True, setor_id=setor_cli.id)
+calc = Obrigacao(nome="calc_irrf_ret", sentido="receber", exige_documento=True)
 entregar = Obrigacao(nome="Guia", sentido="entregar")
 interna = Obrigacao(nome="Conciliar banco", sentido="interna", exige_documento=True)
 emp2 = Empresa(razao_social="Segunda Cliente Ltda", nome_fantasia="Segunda", cnpj="2")
-db.add_all([receber, entregar, interna, emp2]); db.commit()
+db.add_all([receber, calc, entregar, interna, emp2]); db.commit()
 # Ids relidos: os objetos da primeira sessão morreram no db.close() acima.
 emp_id = db.query(Empresa.id).filter_by(cnpj="1").scalar()
 fiscal_id = db.query(Setor.id).filter_by(nome="Fiscal").scalar()
-emp2_id, receber_id, entregar_id, interna_id = emp2.id, receber.id, entregar.id, interna.id
+emp2_id, receber_id, entregar_id, interna_id, calc_id = emp2.id, receber.id, entregar.id, interna.id, calc.id
 
 def nova2(titulo, status, dias, ob=None, anexo=None, downloads=0,
           prioridade=PrioridadeTarefa.MEDIA, conclusao=None, empresa=None):
@@ -160,6 +164,7 @@ def nova2(titulo, status, dias, ob=None, anexo=None, downloads=0,
 t_agu = nova2("doc nao chegou", StatusTarefa.PENDENTE, -2, ob=receber_id)
 nova2("doc ja chegou", StatusTarefa.PENDENTE, 2, ob=receber_id, anexo="comprovante.pdf")
 nova2("conciliar banco", StatusTarefa.PENDENTE, -1, ob=interna_id)
+nova2("calculo da equipe", StatusTarefa.PENDENTE, -1, ob=calc_id)
 t_fechada = nova2("guia enviada e nao aberta", StatusTarefa.CONCLUIDA, -1, ob=entregar_id)
 t_lida = nova2("guia enviada e aberta", StatusTarefa.CONCLUIDA, -1, ob=entregar_id, downloads=3)
 nova2("guia pronta mas nao enviada", StatusTarefa.PENDENTE, 4, ob=entregar_id)
@@ -181,6 +186,8 @@ checa("documento já entregue sai da fila de cobrança",
       all(x["titulo"] != "doc ja chegou" for x in d2["aguardando"]))
 checa("obrigação interna nunca espera documento de ninguém",
       all(x["titulo"] != "conciliar banco" for x in d2["aguardando"]))
+checa("cálculo de outro setor não é cobrança do cliente",
+      all(x["titulo"] != "calculo da equipe" for x in d2["aguardando"]))
 checa("a lista diz de quem é a empresa e se já atrasou",
       d2["aguardando"][0]["empresa"] == "Cliente" and d2["aguardando"][0]["atrasada"])
 

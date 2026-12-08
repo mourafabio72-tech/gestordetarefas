@@ -201,7 +201,7 @@ export default function Notificacoes() {
         <div className="card">
           <div className="flex items-center gap-2 mb-1"><Mail size={18} className="text-primary-700" /><h2 className="font-semibold">Cobrança ao cliente por e-mail</h2></div>
           <p className="text-xs text-gray-500 mb-4">
-            Cobra do cliente o documento que ele ainda não mandou (o card "esperam doc." do Painel).
+            Cobra do cliente o documento que ele ainda não mandou (o card "a receber clientes" do Painel).
             Um e-mail por empresa, com a lista e o link de envio de cada documento, para os e-mails do
             cadastro da empresa e dos usuários-cliente. No máximo um por empresa por dia, contando a
             cobrança feita pelo botão. O botão no Painel funciona com a régua ligada ou desligada.

@@ -14,7 +14,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from ..auth import require_perm, require_admin
+from ..auth import require_perm, require_admin, permissao_efetiva
+from ..permissoes import pode
 from ..database import get_db
 from ..models import Tarefa, Usuario
 from ..permissoes import eh_cliente
@@ -34,6 +35,9 @@ def _empresas_visiveis(db: Session, user: Usuario) -> set:
 class Envio(BaseModel):
     empresa_ids: List[int] = Field(..., min_length=1, max_length=200)
     competencia: Optional[str] = Field(None, pattern=r"^\d{2}/\d{4}$")
+    # A escolha de obrigações da janela: as marcadas e todas as que apareceram.
+    obrigacao_ids: Optional[List[int]] = Field(None, max_length=500)
+    obrigacoes_vistas: Optional[List[int]] = Field(None, max_length=500)
 
 
 @router.get("/previa")
@@ -52,8 +56,15 @@ def enviar(body: Envio, db: Session = Depends(get_db),
     alvo = [e for e in set(body.empresa_ids) if e in vis]
     if not alvo:
         raise HTTPException(status_code=404, detail="Nada a cobrar nas empresas escolhidas.")
-    res = cob.cobrar(db, alvo, current_user.id, body.competencia)
-    return {"enviados": sum(1 for r in res if r.get("enviado")),
+    # A marcação vira padrão da obrigação só para quem edita obrigação: o
+    # analista escolhe para este envio, e não muda o cadastro de todos.
+    gravadas = None
+    if body.obrigacao_ids is not None and body.obrigacoes_vistas \
+            and pode(permissao_efetiva(current_user), "obrigacoes", "editar"):
+        gravadas = cob.gravar_cobraveis(db, body.obrigacoes_vistas, body.obrigacao_ids)
+    res = cob.cobrar(db, alvo, current_user.id, body.competencia,
+                     set(body.obrigacao_ids) if body.obrigacao_ids is not None else None)
+    return {"enviados": sum(1 for r in res if r.get("enviado")), "obrigacoes_gravadas": gravadas,
             "falhas": [r for r in res if not r.get("enviado")], "resultados": res}
 
 

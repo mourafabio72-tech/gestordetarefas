@@ -551,6 +551,12 @@ class Obrigacao(Base):
     # Frase que o CLIENTE lê no WhatsApp e no e-mail da guia, no lugar de
     # "Sua guia X está disponível." Vazio mantém a frase padrão (2026-10-28).
     mensagem_cliente = Column(Text)
+    # Entra na cobrança por e-mail ao cliente (cobranca_cliente.py)?
+    # NULL = só se a obrigação for do setor Cliente.
+    # Existe porque "receber + exige documento" também pega obrigação cujo
+    # documento a equipe produz (cálculo de retenção, IRPJ), e cobrar isso do
+    # cliente é pedir o que ele não tem. Marcado na janela de cobrança.
+    cobrar_cliente = Column(Boolean, nullable=True)
 
     # Como a obrigação encontra as empresas:
     #   'regra'      (padrão) empresas que casam regime/segmento UNIÃO as vinculadas

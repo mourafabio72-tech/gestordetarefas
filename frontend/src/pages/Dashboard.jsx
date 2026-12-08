@@ -426,7 +426,7 @@ export default function Dashboard() {
           <CardNum valor={r.multa} texto="geram multa" tom="atrasada" icone={AlertTriangle}
             para={link({ alerta: 'aberta', multa: '1' })}
             titulo="Em aberto cuja obrigação gera multa se perder o prazo" />
-          <CardNum valor={r.aguardando_cliente} texto="esperam doc." tom="base" icone={Inbox}
+          <CardNum valor={r.aguardando_cliente} texto="a receber clientes" tom="cliente" icone={Inbox}
             onClick={podeCobrar ? () => setCobrar(true) : undefined}
             titulo={podeCobrar
               ? 'Sem o documento que o cliente precisa enviar. Clique para cobrar os clientes por e-mail'

@@ -16,6 +16,8 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
   const [erro, setErro] = useState(null);
   const [resultado, setResultado] = useState(null);
   const [busca, setBusca] = useState('');
+  // Obrigações que entram no e-mail. Começa pela marcação gravada nelas.
+  const [obrigOk, setObrigOk] = useState(new Set());
   const compValida = COMP.test((competencia || '').trim());
 
   useEffect(() => {
@@ -25,15 +27,42 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
     // empresas não deve ter de desmarcar quarenta.
     setMarcadas(new Set());
     cobrancaAPI.previa(compValida ? competencia : undefined)
-      .then(({ data }) => setLinhas(data))
+      .then(({ data }) => {
+        setLinhas(data);
+        const ok = new Set();
+        data.forEach((l) => l.tarefas.forEach((t) => t.cobrar && ok.add(t.obrigacao_id)));
+        setObrigOk(ok);
+      })
       .catch((e) => setErro(mensagemDeErro(e, 'Não foi possível carregar as pendências')));
   }, [aberto, competencia]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!aberto) return null;
 
+  // Obrigações presentes nas pendências, com quantas tarefas cada uma tem.
+  const obrigacoes = [];
+  const porId = {};
+  (linhas || []).forEach((l) => l.tarefas.forEach((t) => {
+    if (!porId[t.obrigacao_id]) {
+      porId[t.obrigacao_id] = { id: t.obrigacao_id, nome: t.nome, n: 0 };
+      obrigacoes.push(porId[t.obrigacao_id]);
+    }
+    porId[t.obrigacao_id].n += 1;
+  }));
+  obrigacoes.sort((a, b) => a.nome.localeCompare(b.nome));
+  const alternarObrig = (id) => {
+    const n = new Set(obrigOk);
+    n.has(id) ? n.delete(id) : n.add(id);
+    setObrigOk(n);
+  };
+
   const termo = busca.trim().toLowerCase();
-  const visiveis = (linhas || []).filter((l) => !termo || l.empresa.toLowerCase().includes(termo));
+  // Cada empresa só com as tarefas das obrigações marcadas; sem nenhuma, some.
+  const visiveis = (linhas || [])
+    .map((l) => ({ ...l, tarefas: l.tarefas.filter((t) => obrigOk.has(t.obrigacao_id)) }))
+    .filter((l) => l.tarefas.length && (!termo || l.empresa.toLowerCase().includes(termo)));
+  const visiveisIds = new Set(visiveis.map((l) => l.empresa_id));
   const marcaveis = visiveis.filter((l) => l.emails.length).map((l) => l.empresa_id);
+  const aEnviar = [...marcadas].filter((id) => visiveisIds.has(id) || !termo);
   const marcarTodas = (sim) => {
     const n = new Set(marcadas);
     marcaveis.forEach((id) => (sim ? n.add(id) : n.delete(id)));
@@ -49,7 +78,8 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
   const enviar = async () => {
     setEnviando(true); setErro(null);
     try {
-      const { data } = await cobrancaAPI.enviar([...marcadas], compValida ? competencia.trim() : null);
+      const { data } = await cobrancaAPI.enviar(aEnviar, compValida ? competencia.trim() : null,
+        [...obrigOk], obrigacoes.map((o) => o.id));
       setResultado(data);
     } catch (e) {
       setErro(mensagemDeErro(e, 'Não foi possível enviar a cobrança'));
@@ -93,6 +123,25 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
           {!linhas && !erro && <p className="text-sm text-gray-500">Carregando…</p>}
           {linhas && linhas.length === 0 && (
             <p className="text-sm text-gray-500">Nenhum documento aguardando cliente no seu alcance.</p>
+          )}
+          {obrigacoes.length > 0 && (
+            <div className="mb-4 p-3 rounded-lg border border-gray-200 bg-gray-50">
+              <p className="text-sm font-medium text-gray-700">Obrigações que o cliente envia</p>
+              <p className="text-xs text-gray-500 mb-2">
+                Desmarque o que a equipe produz e não se pede ao cliente. A escolha fica gravada na
+                obrigação e vale para a próxima cobrança e para a régua.
+              </p>
+              <div className="grid sm:grid-cols-2 gap-x-4 gap-y-1">
+                {obrigacoes.map((o) => (
+                  <label key={o.id} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                    <input type="checkbox" className="h-4 w-4" checked={obrigOk.has(o.id)}
+                      onChange={() => alternarObrig(o.id)} />
+                    <span className="truncate" title={o.nome}>{o.nome}</span>
+                    <span className="text-xs text-gray-400">({o.n})</span>
+                  </label>
+                ))}
+              </div>
+            </div>
           )}
           {linhas && linhas.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -146,10 +195,10 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
 
         <div className="p-4 border-t border-gray-200 flex justify-end gap-2">
           <button onClick={onFechar} className="btn-secondary">Fechar</button>
-          <button onClick={enviar} disabled={enviando || marcadas.size === 0 || !!resultado}
+          <button onClick={enviar} disabled={enviando || aEnviar.length === 0 || !!resultado}
             className="btn-primary flex items-center gap-2 disabled:opacity-50">
             <Mail size={16} />
-            {enviando ? 'Enviando…' : `Enviar para ${marcadas.size} empresa(s)`}
+            {enviando ? 'Enviando…' : `Enviar para ${aEnviar.length} empresa(s)`}
           </button>
         </div>
       </div>

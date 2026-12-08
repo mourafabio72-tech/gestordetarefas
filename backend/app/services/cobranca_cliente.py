@@ -58,14 +58,38 @@ def prazo_do_cliente(t):
     return _dia(t.data_prazo) or _dia(t.data_vencimento)
 
 
+def do_setor_cliente(t) -> bool:
+    """A obrigação (ou, sem ela, a tarefa) é do setor Cliente: o que o cliente
+    entrega ao escritório (extratos, comprovantes). Comparado sem acento e sem
+    maiúscula, pelo nome, porque o setor é cadastro editável."""
+    from .razao_social import chave
+    setor = getattr(t.obrigacao, "setor", None) or t.setor
+    return bool(setor) and chave(setor.nome) == "cliente"
+
+
 def aguardando_cliente(t) -> bool:
-    """O mesmo critério do card do Painel, num lugar só para a cobrança."""
+    """Tarefa em aberto, de receber, sem anexo, e que pede documento: pelo card
+    do Painel (exige documento) ou por ser do setor Cliente. Só `receber`
+    porque o link de envio sem senha só abre para esse sentido."""
     return (t.status in ABERTAS and (t.sentido or "receber") == "receber"
-            and bool(t.exige_documento) and not t.anexo_nome)
+            and not t.anexo_nome and (bool(t.exige_documento) or do_setor_cliente(t)))
 
 
-def pendencias(db: Session, empresa_ids=None, competencia: str = None) -> dict:
-    """{empresa_id: [tarefas aguardando o cliente]}, só de empresa ativa e não bloqueada."""
+def cobravel(t) -> bool:
+    """A obrigação entra na cobrança? A marcação gravada na janela vence; sem
+    ela (NULL), entra a do setor Cliente e fica fora o resto -- o cálculo de
+    retenção que a equipe produz não se pede ao cliente."""
+    flag = getattr(t.obrigacao, "cobrar_cliente", None)
+    return do_setor_cliente(t) if flag is None else bool(flag)
+
+
+def pendencias(db: Session, empresa_ids=None, competencia: str = None,
+               obrigacao_ids=None, todas: bool = False) -> dict:
+    """{empresa_id: [tarefas aguardando o cliente]}, só de empresa ativa e não bloqueada.
+
+    `obrigacao_ids` (a escolha da janela) vence a marcação gravada; sem ela,
+    fica de fora a obrigação marcada como não cobrável. `todas` traz também
+    essas, para a janela poder mostrá-las desmarcadas."""
     q = (db.query(Tarefa).join(Empresa, Empresa.id == Tarefa.empresa_id)
          .filter(Tarefa.status.in_(ABERTAS), Tarefa.obrigacao_id.isnot(None),
                  Tarefa.anexo_nome.is_(None),
@@ -77,8 +101,14 @@ def pendencias(db: Session, empresa_ids=None, competencia: str = None) -> dict:
         q = q.filter(Tarefa.competencia == competencia.strip())
     saida = {}
     for t in q.all():
-        if aguardando_cliente(t):
-            saida.setdefault(t.empresa_id, []).append(t)
+        if not aguardando_cliente(t):
+            continue
+        if obrigacao_ids is not None:
+            if t.obrigacao_id not in obrigacao_ids:
+                continue
+        elif not todas and not cobravel(t):
+            continue
+        saida.setdefault(t.empresa_id, []).append(t)
     for lista in saida.values():
         lista.sort(key=lambda t: (prazo_do_cliente(t) is None, prazo_do_cliente(t) or date.max, t.id))
     return saida
@@ -164,7 +194,7 @@ def _itens(db: Session, cfg: dict, tarefas: list) -> list:
 
 def previa(db: Session, empresa_ids=None, competencia: str = None) -> list:
     """O que sairia, por empresa, sem enviar nem criar link. Para a tela conferir."""
-    pend = pendencias(db, empresa_ids, competencia)
+    pend = pendencias(db, empresa_ids, competencia, todas=True)
     hoje = hoje_local()
     saida = []
     for eid, tarefas in pend.items():
@@ -176,7 +206,8 @@ def previa(db: Session, empresa_ids=None, competencia: str = None) -> list:
             "cobrada_hoje": cobrada_hoje(tarefas, hoje),
             "ultima_cobranca": ult,
             "tarefas": [{"id": t.id, "nome": _nome_da(t), "competencia": t.competencia,
-                         "prazo": prazo_do_cliente(t), "cobrancas": t.cobrancas or 0}
+                         "prazo": prazo_do_cliente(t), "cobrancas": t.cobrancas or 0,
+                         "obrigacao_id": t.obrigacao_id, "cobrar": cobravel(t)}
                         for t in tarefas],
         })
     saida.sort(key=lambda x: x["empresa"])
@@ -210,11 +241,30 @@ def cobrar_empresa(db: Session, empresa, tarefas: list, cfg: dict, origem: str,
     return {**base, "enviado": True, "emails": para}
 
 
-def cobrar(db: Session, empresa_ids: list, usuario_id=None, competencia: str = None) -> list:
+def cobrar(db: Session, empresa_ids: list, usuario_id=None, competencia: str = None,
+          obrigacao_ids=None) -> list:
     """Porta do botão: cobra as empresas escolhidas, com tudo o que está pendente."""
     cfg = cfgmod.carregar(db)
     return [cobrar_empresa(db, tarefas[0].empresa, tarefas, cfg, "manual", usuario_id)
-            for tarefas in pendencias(db, empresa_ids, competencia).values()]
+            for tarefas in pendencias(db, empresa_ids, competencia, obrigacao_ids).values()]
+
+
+def gravar_cobraveis(db: Session, vistas, escolhidas) -> int:
+    """Grava na obrigação a escolha feita na janela: das obrigações que apareceram
+    (`vistas`), as `escolhidas` passam a ser cobradas e as outras não. Vale para
+    a próxima janela e para a régua. Devolve quantas mudaram. Commita."""
+    from ..models import Obrigacao
+    escolhidas = set(escolhidas or [])
+    n = 0
+    for o in db.query(Obrigacao).filter(Obrigacao.id.in_(list(set(vistas or [])))).all():
+        novo = o.id in escolhidas
+        from types import SimpleNamespace
+        atual = cobravel(SimpleNamespace(obrigacao=o, setor=None))
+        if atual != novo or o.cobrar_cliente is None:
+            o.cobrar_cliente = novo
+            n += 1
+    db.commit()
+    return n
 
 
 def _int(cfg, chave, padrao):

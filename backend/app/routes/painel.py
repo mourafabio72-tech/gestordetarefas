@@ -132,6 +132,14 @@ def painel(
                      for e in db.query(Empresa.id, Empresa.razao_social, Empresa.nome_fantasia).all()}
     perfis = {o.id: _perfil_obrigacao(o) for o in db.query(
         Obrigacao.id, Obrigacao.sentido, Obrigacao.exige_documento, Obrigacao.identificadores).all()}
+    # Quais obrigações a cobrança ao cliente manda (cobranca_cliente.cobravel):
+    # o card "a receber clientes" conta exatamente o que a janela dele lista.
+    from ..services.razao_social import chave
+    setor_cli = {s.id for s in db.query(Setor.id, Setor.nome).all() if chave(s.nome) == "cliente"}
+    cobravel = {}
+    for oid, setor_id, flag in db.query(Obrigacao.id, Obrigacao.setor_id, Obrigacao.cobrar_cliente).all():
+        do_cli = setor_id in setor_cli
+        cobravel[oid] = (do_cli, do_cli if flag is None else bool(flag))
 
     # Responsáveis de todas as tarefas numa consulta, não uma por tarefa.
     resp = {}
@@ -188,7 +196,8 @@ def painel(
         # Travada no cliente: o escritório não tem o que fazer enquanto o
         # documento não chega. Cobrar é a ação, e ela não é a mesma de "sentar
         # e executar", por isso sai do balaio geral de atrasadas.
-        if aberta and sentido == "receber" and exige and not t.anexo_nome:
+        do_cli, cobra = cobravel.get(t.obrigacao_id, (False, False))
+        if aberta and sentido == "receber" and (exige or do_cli) and cobra and not t.anexo_nome:
             resumo["aguardando_cliente"] += 1
             _somar(do_cliente, sit, multa)
             aguardando.append({"id": t.id, "titulo": t.titulo, "empresa": empresa,

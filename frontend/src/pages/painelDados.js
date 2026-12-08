@@ -227,6 +227,7 @@ export const TONS = {
   hoje:     { forte: '#7a5a1e', suave: '#eed08a', borda: '#dcb662' },   // amarelo
   a_vencer: { forte: '#3d6b32', suave: '#bcd9a6', borda: '#9cc281' },   // verde
   urgente:  { forte: '#9c4f1e', suave: '#f0bd8a', borda: '#dfa165' },   // laranja
+  cliente:  { forte: '#1f6b69', suave: '#b9dfdc', borda: '#8cc7c3' },   // verde-água da marca: depende do cliente
 };
 
 /**

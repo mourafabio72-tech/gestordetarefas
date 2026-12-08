@@ -57,6 +57,7 @@ MIGRACOES = [
     ("inicio_competencia", "ALTER TABLE empresas ADD COLUMN inicio_competencia VARCHAR(7)"),
     ("tarefa_cobrado_em", "ALTER TABLE tarefas ADD COLUMN cobrado_em TIMESTAMP"),
     ("tarefa_cobrancas", "ALTER TABLE tarefas ADD COLUMN cobrancas INTEGER DEFAULT 0"),
+    ("obrigacao_cobrar_cliente", "ALTER TABLE obrigacoes ADD COLUMN cobrar_cliente BOOLEAN"),
     ("ancora", "ALTER TABLE obrigacoes ADD COLUMN ancora VARCHAR(20)"),
     ("ancora_dias_antes", "ALTER TABLE obrigacoes ADD COLUMN ancora_dias_antes INTEGER DEFAULT 0"),
     ("ancora_tipo_dias", "ALTER TABLE obrigacoes ADD COLUMN ancora_tipo_dias VARCHAR(10) DEFAULT 'uteis'"),
