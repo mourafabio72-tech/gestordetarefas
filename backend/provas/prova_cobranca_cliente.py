@@ -81,11 +81,14 @@ check("bloqueada fora", c.id not in p)
 check("atrasada primeiro", p[a.id][0].id == a2.id)
 
 check("cálculo do Fiscal fora por padrão", all(t.obrigacao_id != calc.id for t in p[a.id]))
-check("mas aparece na prévia, desmarcado", any(not x["cobrar"] for l in cob.previa(db) for x in l["tarefas"]))
-check("escolha da janela vence", len(cob.pendencias(db, [a.id], obrigacao_ids={calc.id})[a.id]) == 1)
-check("gravar desmarca e marca", cob.gravar_cobraveis(db, [receber.id, calc.id], [calc.id]) == 2
-      and len(cob.pendencias(db)[a.id]) == 1)
-cob.gravar_cobraveis(db, [receber.id, calc.id], [receber.id])
+check("nem aparece na prévia", all(x["obrigacao_id"] != calc.id for l in cob.previa(db) for x in l["tarefas"]))
+check("nem se a janela pedir", a.id not in cob.pendencias(db, [a.id], obrigacao_ids={calc.id}))
+check("marcar não faz entrar", cob.gravar_cobraveis(db, [calc.id], [calc.id]) >= 0
+      and all(t.obrigacao_id != calc.id for t in cob.pendencias(db)[a.id]))
+cob.gravar_cobraveis(db, [receber.id], [])
+check("desmarcar tira a do Cliente", a.id not in cob.pendencias(db))
+check("e ela segue na prévia, desmarcada", any(not x["cobrar"] for l in cob.previa(db) for x in l["tarefas"]))
+cob.gravar_cobraveis(db, [receber.id], [receber.id])
 check("e volta", len(cob.pendencias(db)[a.id]) == 2)
 
 print("\n=== 2. destinatários: ficha da empresa + usuário-cliente ===")

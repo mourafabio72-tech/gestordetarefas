@@ -68,19 +68,21 @@ def do_setor_cliente(t) -> bool:
 
 
 def aguardando_cliente(t) -> bool:
-    """Tarefa em aberto, de receber, sem anexo, e que pede documento: pelo card
-    do Painel (exige documento) ou por ser do setor Cliente. Só `receber`
-    porque o link de envio sem senha só abre para esse sentido."""
+    """Tarefa em aberto, de receber, sem anexo, de obrigação do setor Cliente.
+
+    Só o setor Cliente (pedido do Fábio, 2026-12-08): "receber + exige
+    documento" pegava também o cálculo que a equipe produz (calc_irrf_ret,
+    calc_irpj_csll), e cobrar isso do cliente é pedir o que ele não tem. Só
+    `receber` porque o link de envio sem senha só abre para esse sentido."""
     return (t.status in ABERTAS and (t.sentido or "receber") == "receber"
-            and not t.anexo_nome and (bool(t.exige_documento) or do_setor_cliente(t)))
+            and not t.anexo_nome and do_setor_cliente(t))
 
 
 def cobravel(t) -> bool:
-    """A obrigação entra na cobrança? A marcação gravada na janela vence; sem
-    ela (NULL), entra a do setor Cliente e fica fora o resto -- o cálculo de
-    retenção que a equipe produz não se pede ao cliente."""
-    flag = getattr(t.obrigacao, "cobrar_cliente", None)
-    return do_setor_cliente(t) if flag is None else bool(flag)
+    """A obrigação do setor Cliente entra na cobrança, a não ser que tenha sido
+    desmarcada na janela (`cobrar_cliente` = False). A marcação só tira:
+    obrigação de outro setor não entra nem marcada."""
+    return do_setor_cliente(t) and getattr(t.obrigacao, "cobrar_cliente", None) is not False
 
 
 def pendencias(db: Session, empresa_ids=None, competencia: str = None,

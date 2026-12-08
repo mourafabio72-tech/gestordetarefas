@@ -139,7 +139,7 @@ def painel(
     cobravel = {}
     for oid, setor_id, flag in db.query(Obrigacao.id, Obrigacao.setor_id, Obrigacao.cobrar_cliente).all():
         do_cli = setor_id in setor_cli
-        cobravel[oid] = (do_cli, do_cli if flag is None else bool(flag))
+        cobravel[oid] = (do_cli, do_cli and flag is not False)
 
     # Responsáveis de todas as tarefas numa consulta, não uma por tarefa.
     resp = {}
@@ -197,7 +197,7 @@ def painel(
         # documento não chega. Cobrar é a ação, e ela não é a mesma de "sentar
         # e executar", por isso sai do balaio geral de atrasadas.
         do_cli, cobra = cobravel.get(t.obrigacao_id, (False, False))
-        if aberta and sentido == "receber" and (exige or do_cli) and cobra and not t.anexo_nome:
+        if aberta and sentido == "receber" and cobra and not t.anexo_nome:
             resumo["aguardando_cliente"] += 1
             _somar(do_cliente, sit, multa)
             aguardando.append({"id": t.id, "titulo": t.titulo, "empresa": empresa,
