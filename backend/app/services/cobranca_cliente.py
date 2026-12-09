@@ -232,6 +232,18 @@ def _itens(db: Session, cfg: dict, tarefas: list) -> list:
              "prazo": prazo_do_cliente(t), "link": link_publico(cfg, t, db)} for t in tarefas]
 
 
+def _iso_utc(dt):
+    """Carimbo para a tela, sempre com fuso. `cobrado_em` é gravado com
+    utcnow() (ingênuo no SQLite); sem o fuso o navegador leria como hora local
+    e o "enviado às" sairia três horas adiantado."""
+    if not dt:
+        return None
+    from datetime import timezone
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.isoformat()
+
+
 def previa(db: Session, empresa_ids=None, competencia: str = None) -> list:
     """O que sairia, por empresa, sem enviar nem criar link. Para a tela conferir."""
     pend = pendencias(db, empresa_ids, competencia, todas=True)
@@ -244,9 +256,11 @@ def previa(db: Session, empresa_ids=None, competencia: str = None) -> list:
             "empresa_id": eid, "empresa": formatar_razao(emp.razao_social),
             "emails": emails_da_empresa(db, emp),
             "cobrada_hoje": cobrada_hoje(tarefas, hoje),
-            "ultima_cobranca": ult,
+            "ultima_cobranca": _iso_utc(ult),
+            "cobrancas": max((t.cobrancas or 0 for t in tarefas), default=0),
             "tarefas": [{"id": t.id, "nome": _nome_da(t), "competencia": t.competencia,
                          "prazo": prazo_do_cliente(t), "cobrancas": t.cobrancas or 0,
+                         "cobrado_em": _iso_utc(t.cobrado_em),
                          "obrigacao_id": t.obrigacao_id, "cobrar": cobravel(t)}
                         for t in tarefas],
         })

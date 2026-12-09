@@ -7,6 +7,12 @@ import { Mail, X } from 'lucide-react';
 // enviar, empresa por empresa, quem recebe e o que vai na lista: é e-mail para
 // cliente real, e a conferência é a única trava entre o clique e a caixa dele.
 const COMP = /^\d{2}\/\d{4}$/;
+// "08/12 às 17:43", no fuso do navegador (o servidor manda com fuso).
+const quando = (iso) => {
+  const d = new Date(iso);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)} às ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 const dataBR = (d) => (d ? d.split('-').reverse().slice(0, 2).join('/') : '');
 
 export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
@@ -16,26 +22,33 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
   const [erro, setErro] = useState(null);
   const [resultado, setResultado] = useState(null);
   const [busca, setBusca] = useState('');
+  // todas | nao (ainda não cobradas) | sim (já cobradas: revisar e cobrar de novo)
+  const [filtroCob, setFiltroCob] = useState('todas');
   // Obrigações que entram no e-mail. Começa pela marcação gravada nelas.
   const [obrigOk, setObrigOk] = useState(new Set());
   // Todas as obrigações do setor Cliente, inclusive as sem pendência (com o motivo).
   const [catalogo, setCatalogo] = useState([]);
   const compValida = COMP.test((competencia || '').trim());
 
+  // Recarrega as pendências. Depois de um envio, mantém a escolha de
+  // obrigações e mostra quem acabou de ser cobrado.
+  const carregar = (manterObrig = false) => cobrancaAPI.previa(compValida ? competencia : undefined)
+    .then(({ data }) => {
+      setLinhas(data);
+      if (manterObrig) return;
+      const ok = new Set();
+      data.forEach((l) => l.tarefas.forEach((t) => t.cobrar && ok.add(t.obrigacao_id)));
+      setObrigOk(ok);
+    })
+    .catch((e) => setErro(mensagemDeErro(e, 'Não foi possível carregar as pendências')));
+
   useEffect(() => {
     if (!aberto) return;
-    setLinhas(null); setErro(null); setResultado(null); setBusca('');
+    setLinhas(null); setErro(null); setResultado(null); setBusca(''); setFiltroCob('todas');
     // Nada marcado ao abrir: é e-mail para cliente real, e quem cobra duas
     // empresas não deve ter de desmarcar quarenta.
     setMarcadas(new Set());
-    cobrancaAPI.previa(compValida ? competencia : undefined)
-      .then(({ data }) => {
-        setLinhas(data);
-        const ok = new Set();
-        data.forEach((l) => l.tarefas.forEach((t) => t.cobrar && ok.add(t.obrigacao_id)));
-        setObrigOk(ok);
-      })
-      .catch((e) => setErro(mensagemDeErro(e, 'Não foi possível carregar as pendências')));
+    carregar();
     setCatalogo([]);
     cobrancaAPI.obrigacoes(compValida ? competencia : undefined)
       .then(({ data }) => setCatalogo(data))
@@ -65,10 +78,11 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
   // Cada empresa só com as tarefas das obrigações marcadas; sem nenhuma, some.
   const visiveis = (linhas || [])
     .map((l) => ({ ...l, tarefas: l.tarefas.filter((t) => obrigOk.has(t.obrigacao_id)) }))
-    .filter((l) => l.tarefas.length && (!termo || l.empresa.toLowerCase().includes(termo)));
+    .filter((l) => l.tarefas.length && (!termo || l.empresa.toLowerCase().includes(termo)))
+    .filter((l) => filtroCob === 'todas' || (filtroCob === 'sim' ? !!l.ultima_cobranca : !l.ultima_cobranca));
   const visiveisIds = new Set(visiveis.map((l) => l.empresa_id));
   const marcaveis = visiveis.filter((l) => l.emails.length).map((l) => l.empresa_id);
-  const aEnviar = [...marcadas].filter((id) => visiveisIds.has(id) || !termo);
+  const aEnviar = [...marcadas].filter((id) => visiveisIds.has(id));
   const marcarTodas = (sim) => {
     const n = new Set(marcadas);
     marcaveis.forEach((id) => (sim ? n.add(id) : n.delete(id)));
@@ -87,6 +101,9 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
       const { data } = await cobrancaAPI.enviar(aEnviar, compValida ? competencia.trim() : null,
         [...obrigOk], obrigacoes.map((o) => o.id));
       setResultado(data);
+      // Libera um novo envio: desmarca quem já foi e atualiza o "cobrada em".
+      setMarcadas(new Set());
+      carregar(true);
     } catch (e) {
       setErro(mensagemDeErro(e, 'Não foi possível enviar a cobrança'));
     } finally {
@@ -163,6 +180,12 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
             <div className="flex flex-wrap items-center gap-2 mb-3">
               <input value={busca} onChange={(e) => setBusca(e.target.value)} className="input-field flex-1 min-w-[180px]"
                 placeholder="Buscar empresa pelo nome" aria-label="Buscar empresa" />
+              <select value={filtroCob} onChange={(e) => setFiltroCob(e.target.value)}
+                className="input-field w-auto text-sm" aria-label="Filtrar por cobrança">
+                <option value="todas">Todas</option>
+                <option value="nao">Ainda não cobradas</option>
+                <option value="sim">Já cobradas</option>
+              </select>
               <button type="button" onClick={() => marcarTodas(true)} className="btn-secondary text-sm">Marcar todas</button>
               <button type="button" onClick={() => marcarTodas(false)} className="btn-secondary text-sm">Desmarcar todas</button>
             </div>
@@ -186,7 +209,13 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
                       </td>
                       <td className="py-2">
                         <span className="font-medium text-gray-800">{l.empresa}</span>
-                        {l.cobrada_hoje && <span className="block text-xs text-amber-700">já cobrada hoje</span>}
+                        {l.ultima_cobranca && (
+                          <span className={`inline-block mt-1 text-xs px-2 py-0.5 rounded ${l.cobrada_hoje
+                            ? 'bg-amber-50 text-amber-800' : 'bg-gray-100 text-gray-700'}`}
+                            title="Último e-mail de cobrança enviado a esta empresa">
+                            Enviado em {quando(l.ultima_cobranca)}{l.cobrancas > 1 ? ` · ${l.cobrancas}x` : ''}
+                          </span>
+                        )}
                       </td>
                       <td className="py-2 text-xs text-gray-600">
                         {l.tarefas.map((t) => (
@@ -211,7 +240,7 @@ export default function CobrarClientes({ aberto, onFechar, competencia = '' }) {
 
         <div className="p-4 border-t border-gray-200 flex justify-end gap-2">
           <button onClick={onFechar} className="btn-secondary">Fechar</button>
-          <button onClick={enviar} disabled={enviando || aEnviar.length === 0 || !!resultado}
+          <button onClick={enviar} disabled={enviando || aEnviar.length === 0}
             className="btn-primary flex items-center gap-2 disabled:opacity-50">
             <Mail size={16} />
             {enviando ? 'Enviando…' : `Enviar para ${aEnviar.length} empresa(s)`}

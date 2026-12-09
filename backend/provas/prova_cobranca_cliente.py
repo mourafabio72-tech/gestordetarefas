@@ -145,6 +145,12 @@ check("3 dias atrasada", d(h - timedelta(days=3), h, 3, 3))
 check("1 dia atrasada não", not d(h - timedelta(days=1), h, 3, 3))
 check("intervalo 0 não insiste", not d(h - timedelta(days=3), h, 3, 0))
 
+print("\n=== 7b. a prévia diz quando foi cobrada ===")
+pv = {l["empresa_id"]: l for l in cob.previa(db, competencia="11/2026")}
+check("última cobrança com fuso", (pv[a.id]["ultima_cobranca"] or "").endswith("+00:00"), str(pv[a.id]["ultima_cobranca"]))
+check("contagem de cobranças", pv[a.id]["cobrancas"] >= 1)
+check("carimbo por tarefa", all(t["cobrado_em"] for t in pv[a.id]["tarefas"]))
+
 print("\n=== 8. catálogo do setor Cliente, com motivo ===")
 vazia = Obrigacao(nome="Comprovantes de pagamento", ativa=True, sentido="receber",
                   setor_id=cliente.id, alvo_modo="vinculadas")

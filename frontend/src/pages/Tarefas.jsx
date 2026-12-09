@@ -742,6 +742,16 @@ export default function Tarefas() {
                 : tarefa.saida_nome ? 'guia anexada, não enviada' : 'guia a anexar'}
             </p>
           )}
+          {/* Documento que se pede ao cliente: quantas cobranças por e-mail já
+              saíram e quando foi a última, para saber quem cobrar de novo. */}
+          {tarefa.cobrancas > 0 && !tarefa.anexo_nome && (
+            <p className="flex items-center gap-1 font-medium" style={{ color: '#8a6a2e' }}
+               title="Cobrado do cliente por e-mail (janela a receber clientes ou régua)">
+              <Send size={10} />
+              {`cobrado ${tarefa.cobrancas}x`}
+              {tarefa.cobrado_em ? `, último ${format(new Date(tarefa.cobrado_em), 'dd/MM')}` : ''}
+            </p>
+          )}
           {fechBr && (
             encerra ? (
               <p className="flex items-center gap-1 font-medium" style={{ color: '#5f7057' }}

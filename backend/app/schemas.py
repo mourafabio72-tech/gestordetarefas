@@ -228,6 +228,9 @@ class TarefaResponse(BaseModel):
     protocolo_entrega: Optional[str] = None
     data_entrega: Optional[datetime] = None
     anexo_nome: Optional[str] = None
+    # Cobrança por e-mail ao cliente: quantas vezes e quando foi a última.
+    cobrancas: Optional[int] = 0
+    cobrado_em: Optional[datetime] = None
     # Documento que o escritório ENTREGA ao cliente, e o rastro do link dele.
     saida_nome: Optional[str] = None
     saida_downloads: Optional[int] = 0          # quantas vezes o cliente abriu o link
