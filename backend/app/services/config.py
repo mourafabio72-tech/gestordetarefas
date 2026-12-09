@@ -11,11 +11,11 @@ DEFAULTS = {
     "smtp_pass": os.getenv("SMTP_PASS", ""),
     "smtp_from": os.getenv("SMTP_FROM", ""),
     "smtp_tls": os.getenv("SMTP_TLS", "1"),
-    "whatsapp_ativo": "1" if os.getenv("ZAP_API_KEY") else "0",
-    "zap_url": os.getenv("ZAP_API_URL", "https://api-bps4.zapcontabil.chat"),
-    "zap_api_key": os.getenv("ZAP_API_KEY", ""),
-    "zap_phone": os.getenv("ZAP_PHONE", "5521971985815"),
-    "zap_connection_from": os.getenv("ZAP_CONNECTION_FROM", "0"),
+    # WhatsApp pelo Konnect (desde 2026-12-09). A chave NÃO mora aqui: vem só
+    # de KONNECT_API_KEY (services/whatsapp.py), nunca do banco nem da tela.
+    # As chaves zap_* do ZapContábil saíram; linha antiga delas no banco é
+    # ignorada por carregar(), que só lê o que está neste dicionário.
+    "whatsapp_ativo": "1" if os.getenv("KONNECT_API_KEY") else "0",
     "alert_dias_antes": os.getenv("ALERT_DAYS_BEFORE", "3"),
     # Zero por padrão: o alerta é acompanhamento de tarefa entre quem executa e
     # quem supervisiona, não comunicado geral. Quem quiser a diretoria na cópia
@@ -62,7 +62,7 @@ DEFAULTS = {
     "nvidia_model": os.getenv("NVIDIA_MODEL", "google/gemma-4-31b-it"),
     "nvidia_url": os.getenv("NVIDIA_URL", "https://integrate.api.nvidia.com/v1/chat/completions"),
 }
-SEGREDOS = {"smtp_pass", "zap_api_key", "openai_api_key", "nvidia_api_key"}
+SEGREDOS = {"smtp_pass", "openai_api_key", "nvidia_api_key"}
 
 # Modelo que o provedor tirou do catálogo (ele responde HTTP 410) -> substituto.
 # A configuração salva no banco pode guardar o nome antigo; carregar() troca.

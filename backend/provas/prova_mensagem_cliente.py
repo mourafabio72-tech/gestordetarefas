@@ -58,7 +58,7 @@ def email_falso(to, subject, body, cfg, anexos=None, html=None, imagens=None):
     return {"success": True}
 
 
-async def zap_falso(phone, message, cfg, user_id=None):
+async def zap_falso(phone, message, cfg, user_id=None, **kw):
     ZAPS.append({"to": phone, "texto": message})
     return {"success": True}
 

@@ -1,11 +1,77 @@
-import httpx
+"""WhatsApp do Tareffas, pela API do Konnect (desde 2026-12-09).
+
+O Zappy (ZapContábil) foi desligado e o WhatsApp da BPS4 passou para o Konnect,
+o app de atendimento em app-konnect.zoaria.com.br. A API do Konnect só ENVIA: o
+Tareffas pede, o Konnect põe na fila e manda no horário de atendimento, uma
+mensagem por vez por número. Não há leitura de contato nem de atendente: o
+número vem do cadastro do Tareffas.
+
+Contrato (atendimento-contabil, modules/api):
+- POST {KONNECT_URL}/api/v1/mensagens, Authorization: Bearer knk_...
+  JSON {numero, texto, referencia}. Responde 202 (na fila) ou 200 (a mesma
+  referência já existia).
+- Erro: {erro: <palavra>} com 400, 401, 409, 413, 415 ou 429.
+- Só celular do Brasil (55 + 10/11 dígitos).
+
+Segurança:
+- Chave SÓ por variável de ambiente (KONNECT_API_KEY): nunca no código, no
+  banco, no log nem na tela. A tela só diz se ela existe.
+- KONNECT_URL só vale em https e dentro de zoaria.com.br (SSRF); fora disso, o
+  endereço padrão. Sem seguir redirecionamento.
+- A resposta crua da API não sai daqui: quem chama recebe a frase do erro.
+"""
+import os
 import re
 from datetime import datetime
+from urllib.parse import urlsplit
+
+import httpx
 from sqlalchemy.orm import Session
 from ..models import Tarefa, Usuario, Empresa, StatusTarefa
 from .email import send_email
 from . import config as cfgmod
 from .razao_social import formatar as formatar_razao
+
+URL_PADRAO = "https://app-konnect.zoaria.com.br"
+DOMINIO = "zoaria.com.br"
+TIMEOUT = 20.0
+
+MSG_SEM_CHAVE = "WhatsApp não configurado (falta KONNECT_API_KEY no servidor)."
+MSG_SEM_RESPOSTA = ("O Konnect não respondeu a tempo. Confira no Konnect antes de "
+                    "reenviar: a mensagem pode ter entrado na fila.")
+MSG_FALHA_CONEXAO = "Falha de conexão com o Konnect."
+# a palavra que o Konnect devolve, em frase para a equipe
+ERROS = {
+    "numero_invalido": "O Konnect recusou o número: ele aceita só celular do Brasil.",
+    "texto_invalido": "O Konnect recusou o texto da mensagem.",
+    "arquivo_invalido": "O Konnect só aceita PDF como arquivo.",
+    "arquivo_grande": "Arquivo maior que o limite do Konnect (20 MB).",
+    "chave_invalida": "A chave da API do Konnect está errada ou foi revogada.",
+    "limite_por_minuto": "Muitos envios seguidos. Espere um minuto e tente de novo.",
+    "limite_por_dia": "O limite diário de envios pelo Konnect acabou.",
+    "fila_cheia": "A fila de envios do Konnect está cheia. Tente mais tarde.",
+}
+_REFERENCIA = re.compile(r"[\w.:/#-]{1,100}")
+
+
+def _chave() -> str:
+    return os.environ.get("KONNECT_API_KEY", "").strip()
+
+
+def configurado() -> bool:
+    return bool(_chave())
+
+
+def base_url() -> str:
+    """O endereço do Konnect, só https e dentro de zoaria.com.br; fora disso, o padrão."""
+    bruto = os.environ.get("KONNECT_URL", "").strip().rstrip("/") or URL_PADRAO
+    p = urlsplit(bruto)
+    host = (p.hostname or "").lower()
+    if (p.scheme != "https" or p.username or p.password or p.port not in (None, 443)
+            or p.path or p.query
+            or not (host == DOMINIO or host.endswith("." + DOMINIO))):
+        return URL_PADRAO
+    return f"https://{host}"
 
 
 def normalizar_telefone(valor) -> str:
@@ -19,7 +85,7 @@ def normalizar_telefone(valor) -> str:
     dígitos nem passa de 15 é lixo de cadastro e volta vazio, para o
     destinatário simplesmente não entrar na lista.
     """
-    d = "".join(ch for ch in str(valor or "") if ch.isdigit())
+    d = "".join(ch for ch in str(valor or "") if ch in "0123456789")
     if d.startswith("00"):
         d = d[2:]
     if len(d) in (10, 11):
@@ -27,229 +93,48 @@ def normalizar_telefone(valor) -> str:
     return d if 12 <= len(d) <= 15 else ""
 
 
-def montar_payload_zap(mensagem: str, conn_from: int = 0, user_id=None) -> dict:
-    """Corpo do POST /api/send. Em função à parte para ser provado sem rede.
-
-    Duas coisas andam juntas quando o aviso é para alguém do escritório:
-
-    `userId` faz o atendimento nascer na conta daquele atendente e em aberto.
-    Vai como INTEIRO -- o swagger declara `User.id` como string e o `userId` do
-    SendMessage como integer, e mandar "12" onde se espera 12 é o tipo de
-    incompatibilidade que a API recusa, ou pior, aceita e ignora.
-
-    `ticketStrategy: "create"` abre um atendimento novo a cada aviso. Sem ele o
-    Zap reaproveita o atendimento que já existe para aquele contato -- e como
-    todo o escritório recebe na MESMA linha, os avisos do time inteiro caíam num
-    fio só, com o `userId` de cada envio reatribuindo o fio para a próxima
-    pessoa. No fim da varredura o atendimento inteiro ficava na conta de quem
-    foi o último, e ninguém achava o seu.
-
-    Para o cliente não vai nenhum dos dois: ele tem contato próprio, e criar
-    atendimento novo a cada aviso picotaria a conversa dele em pedaços.
-    """
-    payload = {"body": mensagem, "connectionFrom": conn_from}
-    if user_id not in (None, ""):
-        try:
-            payload["userId"] = int(user_id)
-        except (TypeError, ValueError):
-            payload["userId"] = user_id
-        payload["ticketStrategy"] = "create"
-    return payload
-
-
-async def send_whatsapp_message(phone: str, message: str, cfg: dict, user_id=None) -> dict:
-    if not cfgmod.ativo(cfg, "whatsapp_ativo"):
-        return {"success": False, "error": "WhatsApp desativado", "skipped": True}
-    api_key = (cfg.get("zap_api_key") or "").strip()
-    if not api_key:
-        return {"success": False, "error": "ZAP_API_KEY não configurada", "skipped": True}
-    url = cfg.get("zap_url") or "https://api-bps4.zapcontabil.chat"
+def _frase_do_erro(r) -> str:
     try:
-        conn_from = int(cfg.get("zap_connection_from") or 0)
-    except (TypeError, ValueError):
-        conn_from = 0
-    numero = normalizar_telefone(phone)
-    if not numero:
-        return {"success": False, "error": f"telefone inválido: {phone!r}"}
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    payload = montar_payload_zap(message, conn_from, user_id)
-    async with httpx.AsyncClient() as client:
-        response = await client.post(f"{url}/api/send/{numero}", json=payload, headers=headers, timeout=30.0)
-        return {"success": response.status_code == 200, "status_code": response.status_code, "response": response.text}
+        palavra = (r.json() or {}).get("erro") or ""
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        palavra = ""
+    return ERROS.get(palavra, f"O Konnect recusou o envio (HTTP {r.status_code}).")
 
 
-# ── ZapContábil: quem é quem lá dentro ───────────────────────────────────────
-#
-# Dois cadastros distintos, e a diferença importa:
-#   Contact = quem RECEBE mensagem. Tem `number` e `email`.
-#   User    = quem ATENDE. Tem `email`, NÃO tem telefone.
-#
-# Por isso o número sai dos contatos, e dos usuários vem só o `id`, que serve
-# para o `userId` do envio, o campo que faz o atendimento nascer na conta do
-# colaborador certo. É ele que responde "como o Zap sabe que este aviso é do
-# Fulano" quando a linha é uma só para o escritório inteiro.
-#
-# O e-mail liga os três cadastros (Tareffas, Contact e User) porque é o login
-# da pessoa em todos eles.
+async def send_whatsapp_message(phone: str, message: str, cfg: dict,
+                                referencia: str = None, **_legado) -> dict:
+    """Põe o texto na fila do Konnect.
 
-PAGINA_ZAP = 100          # teto documentado por página
-MAX_PAGINAS_ZAP = 20      # trava de segurança: 2000 registros bastam e sobram
+    Devolve {success, error, skipped, status_code, fila}. `success` quer dizer
+    "na fila": o Konnect manda no horário de atendimento. Tempo esgotado
+    devolve MSG_SEM_RESPOSTA, porque o pedido pode ter entrado.
 
-
-async def _zap_paginado(cfg: dict, caminho: str, chave: str) -> list:
-    """Percorre um endpoint paginado do Zap e devolve todos os registros.
-
-    Lista vazia em qualquer contratempo: canal desligado, sem chave, API fora,
-    resposta estranha. É de propósito: esta consulta enriquece o alerta, não o
-    autoriza. Se ela cair, o disparo segue pelo telefone do cadastro local ou
-    pelo e-mail, em vez de a varredura inteira morrer.
-
-    Paginar não é zelo: o padrão do Zap é 20 registros por página, e sem isto o
-    escritório do 21º colaborador em diante cairia no e-mail sem ninguém notar.
-    """
-    api_key = (cfg.get("zap_api_key") or "").strip()
-    if not cfgmod.ativo(cfg, "whatsapp_ativo") or not api_key:
-        return []
-    url = cfg.get("zap_url") or "https://api-bps4.zapcontabil.chat"
-    headers = {"Authorization": f"Bearer {api_key}", "accept": "application/json"}
-    saida, pagina = [], 1
-    try:
-        async with httpx.AsyncClient() as client:
-            while pagina <= MAX_PAGINAS_ZAP:
-                r = await client.get(f"{url}{caminho}", headers=headers, timeout=20.0,
-                                     params={"page": pagina, "pageSize": PAGINA_ZAP})
-                if r.status_code != 200:
-                    break
-                dados = r.json()
-                if not isinstance(dados, dict):
-                    return dados if isinstance(dados, list) else saida
-                lote = dados.get(chave) or []
-                saida.extend(x for x in lote if isinstance(x, dict))
-                total = dados.get("pageCount") or 1
-                if pagina >= int(total) or not lote:
-                    break
-                pagina += 1
-    except Exception:
-        return saida
-    return saida
-
-
-async def contatos_zap(cfg: dict) -> list:
-    """`GET /api/contacts`: quem pode receber mensagem, com número e e-mail."""
-    return await _zap_paginado(cfg, "/api/contacts", "contacts")
-
-
-async def usuarios_zap(cfg: dict) -> list:
-    """`GET /api/users`: os atendentes. Daqui sai o `id`, não o telefone."""
-    return await _zap_paginado(cfg, "/api/users", "users")
-
-
-def _email(registro: dict) -> str:
-    return str((registro or {}).get("email") or "").strip().lower()
-
-
-def mapa_numero_por_email(contatos: list) -> dict:
-    """{e-mail: número} a partir dos contatos do Zap.
-
-    Contato bloqueado fica de fora: mandar para ele é erro garantido.
-    Separado da chamada HTTP para poder ser provado sem rede.
-    """
-    saida = {}
-    for c in contatos or []:
-        if not isinstance(c, dict) or c.get("blocked"):
-            continue
-        email, numero = _email(c), normalizar_telefone(c.get("number"))
-        if email and numero:
-            saida[email] = numero
-    return saida
-
-
-def mapa_userid_por_email(usuarios: list) -> dict:
-    """{e-mail: id do atendente}, o `userId` que direciona o atendimento.
-
-    Usuário desabilitado fica de fora: atribuir a ele esconderia o aviso numa
-    conta que ninguém abre.
-    """
-    saida = {}
-    for u in usuarios or []:
-        if not isinstance(u, dict) or u.get("enabled") is False:
-            continue
-        email, ident = _email(u), u.get("id")
-        if not email or ident in (None, ""):
-            continue
-        # O swagger devolve o id como string; o envio quer inteiro. Converte já
-        # aqui, para o mapa guardar o tipo que a API de envio espera.
-        try:
-            ident = int(ident)
-        except (TypeError, ValueError):
-            pass
-        saida[email] = ident
-    return saida
-
-
-async def carregar_zap(cfg: dict) -> dict:
-    """Tudo que a varredura precisa do Zap, numa consulta só.
-
-    `linha` é o número único do escritório. É para lá que vai o aviso do time:
-    o colaborador não tem WhatsApp próprio cadastrado no Zap, ele tem um LOGIN
-    (o e-mail). Quem separa um aviso do outro é o `userId`, que faz o
-    atendimento nascer na conta da pessoa.
-    """
-    return {"linha": normalizar_telefone(cfg.get("zap_phone")),
-            "numero": mapa_numero_por_email(await contatos_zap(cfg)),
-            "user_id": mapa_userid_por_email(await usuarios_zap(cfg))}
-
-
-async def send_whatsapp_document(phone: str, nome: str, conteudo: bytes, legenda: str,
-                                 cfg: dict, user_id=None) -> dict:
-    """Envia um arquivo pelo ZapContábil: `POST /api/send/document/{to}`.
-
-    Multipart, não JSON: o corpo leva o arquivo, e os campos de roteamento vão
-    junto como texto. `ticketStrategy` não existe neste endpoint, então o
-    atendimento nasce pelo `userId` e pronto.
-
-    A legenda só se aplica a imagem, segundo a doc. Para documento ela viaja
-    como mensagem separada logo depois, sem isso a guia chegaria sem dizer de
-    que empresa e competência é.
+    `referencia` (opcional) faz o Konnect ignorar a repetição do mesmo envio.
+    `**_legado` engole o `user_id` do tempo do ZapContábil: o Konnect não tem
+    atendente por mensagem.
     """
     if not cfgmod.ativo(cfg, "whatsapp_ativo"):
         return {"success": False, "error": "WhatsApp desativado", "skipped": True}
-    api_key = (cfg.get("zap_api_key") or "").strip()
-    if not api_key:
-        return {"success": False, "error": "ZAP_API_KEY não configurada", "skipped": True}
+    if not configurado():
+        return {"success": False, "error": MSG_SEM_CHAVE, "skipped": True}
     numero = normalizar_telefone(phone)
     if not numero:
-        return {"success": False, "error": f"telefone inválido: {phone!r}"}
-    url = cfg.get("zap_url") or "https://api-bps4.zapcontabil.chat"
+        return {"success": False, "error": "O telefone do cadastro não é um número válido."}
+    corpo = {"numero": numero, "texto": message}
+    if isinstance(referencia, str) and _REFERENCIA.fullmatch(referencia):
+        corpo["referencia"] = referencia
+    cab = {"Authorization": f"Bearer {_chave()}", "Accept": "application/json"}
     try:
-        conn_from = int(cfg.get("zap_connection_from") or 0)
-    except (TypeError, ValueError):
-        conn_from = 0
-
-    dados = {"connectionFrom": str(conn_from)}
-    if user_id not in (None, ""):
-        dados["userId"] = str(user_id)
-    try:
-        async with httpx.AsyncClient() as client:
-            r = await client.post(
-                f"{url}/api/send/document/{numero}",
-                headers={"Authorization": f"Bearer {api_key}"},
-                files={"media": (nome, conteudo)}, data=dados, timeout=60.0)
-            ok = r.status_code == 200
-            if ok and legenda:
-                # Best-effort: a guia já foi. Falhar aqui não desfaz o envio do
-                # arquivo, então o resultado continua sendo sucesso.
-                try:
-                    await client.post(f"{url}/api/send/{numero}",
-                                      headers={"Authorization": f"Bearer {api_key}",
-                                               "Content-Type": "application/json"},
-                                      json=montar_payload_zap(legenda, conn_from, user_id),
-                                      timeout=30.0)
-                except Exception:
-                    pass
-            return {"success": ok, "status_code": r.status_code, "response": r.text}
-    except Exception as e:
-        return {"success": False, "error": str(e)}
+        async with httpx.AsyncClient(follow_redirects=False) as client:
+            r = await client.post(base_url() + "/api/v1/mensagens", json=corpo,
+                                  headers=cab, timeout=TIMEOUT)
+    except httpx.TimeoutException:
+        return {"success": False, "error": MSG_SEM_RESPOSTA}
+    except (httpx.HTTPError, OSError):
+        return {"success": False, "error": MSG_FALHA_CONEXAO}
+    if r.status_code in (200, 202):
+        return {"success": True, "status_code": r.status_code, "fila": True}
+    return {"success": False, "status_code": r.status_code, "error": _frase_do_erro(r)}
 
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -492,9 +377,9 @@ def format_task_message(tarefa: Tarefa, days_remaining: int, responsavel: Usuari
     """Monta o texto do alerta.
 
     `para` põe o nome do destinatário na PRIMEIRA linha. Vale quando a mensagem
-    cai num painel compartilhado -- caso do ZapContábil, em que a linha é uma só
-    para o escritório inteiro: sem o nome no topo, quem abre o painel vê uma
-    pilha de avisos e não sabe qual é o seu. O nome do responsável continua no
+    cai num painel compartilhado (a linha única do escritório, no tempo do
+    ZapContábil): sem o nome no topo, quem abre o painel vê uma pilha de
+    avisos e não sabe qual é o seu. O nome do responsável continua no
     corpo, que é outra informação: quem responde pela tarefa, não quem está
     sendo avisado (o gestor recebe o aviso de uma tarefa que não é dele).
     """
@@ -559,68 +444,43 @@ def eh_cliente(u) -> bool:
     return False
 
 
-def _numero_da_pessoa(u, zap: dict = None) -> str:
-    """Número de WhatsApp da pessoa, na ordem em que se deve confiar.
+def canais_da_pessoa(u) -> list:
+    """Por onde avisar esta pessoa: lista de (canal, endereço).
 
-    Primeiro o que está nos CONTATOS do ZapContábil, achado pelo e-mail: é lá
-    que o cadastro vive e é mantido, e casar por e-mail evita ficar com duas
-    verdades sobre o mesmo contato. Depois o telefone digitado aqui, para quem
-    ainda não está lá.
-    """
-    email = str(getattr(u, "email", None) or "").strip().lower()
-    numeros = (zap or {}).get("numero") or {}
-    if email and numeros.get(email):
-        return numeros[email]
-    return normalizar_telefone(getattr(u, "telefone", None))
+    Desde o Konnect (2026-12-09) o número é sempre o do CADASTRO do Tareffas. No
+    tempo do ZapContábil o aviso do escritório ia para a linha única com o login
+    do atendente; o Konnect não tem atendente por mensagem, então cada pessoa
+    recebe no próprio celular, mandado pelo WhatsApp da BPS4.
 
+    GENTE DO ESCRITÓRIO: WhatsApp no telefone do cadastro; sem telefone, e-mail.
+    Deixar de avisar quem tem a tarefa na mão é falha pior do que avisar pelo
+    canal de reserva.
 
-def canais_da_pessoa(u, zap: dict = None) -> list:
-    """Por onde avisar esta pessoa: lista de (canal, endereço, id do atendente).
-
-    GENTE DO ESCRITÓRIO não tem WhatsApp próprio no Zap: tem um login, que é o
-    e-mail. A mensagem vai para a linha única do escritório levando o `userId`
-    daquele login, e o atendimento nasce na conta da pessoa. O e-mail dela não
-    é endereço de entrega aqui, é a chave que encontra o login.
-
-    Sem login no Zap não há como direcionar, e mandar para a linha comum sem
-    atribuição só encheria o balaio: nesse caso vale o número que o cadastro
-    tiver e, faltando ele, o e-mail, deixar de avisar quem tem a tarefa na mão
-    é falha pior do que avisar pelo canal errado.
-
-    USUÁRIO DO LADO DO CLIENTE é outra coisa: ele tem WhatsApp próprio e recebe
-    nele, mais o e-mail. Está fora do escritório, não abre o painel, e não tem
-    supervisor para servir de rede se o aviso se perder.
+    USUÁRIO DO LADO DO CLIENTE: WhatsApp e e-mail, os dois. Está fora do
+    escritório, não abre o painel, e não tem supervisor para servir de rede se
+    o aviso se perder.
 
     Quem não tem por onde ser avisado fica de fora, e isso aparece no ensaio.
     """
     email = getattr(u, "email", None)
-    chave = str(email or "").strip().lower()
-    numero = _numero_da_pessoa(u, zap)
+    numero = normalizar_telefone(getattr(u, "telefone", None))
 
     if eh_cliente(u):
         vias = []
         if numero:
-            vias.append(("whatsapp", numero, None))
+            vias.append(("whatsapp", numero))
         if email:
-            vias.append(("email", email, None))
+            vias.append(("email", email))
         return vias
-
-    linha = (zap or {}).get("linha")
-    uid = ((zap or {}).get("user_id") or {}).get(chave)
-    if linha and uid not in (None, ""):
-        return [("whatsapp", linha, uid)]
-    # Sem a linha, mas com número próprio: vale mandar para lá, e a atribuição
-    # ao atendente continua valendo se ele existir -- o ticket cai na conta
-    # dele, seja qual for o número por onde a mensagem entrou.
     if numero:
-        return [("whatsapp", numero, uid or None)]
+        return [("whatsapp", numero)]
     if email:
-        return [("email", email, None)]
+        return [("email", email)]
     return []
 
 
 def destinatarios_alerta(tarefa: Tarefa, subs_map: dict = None, niveis: int = 0,
-                        zap: dict = None, incluir_cliente: bool = False) -> list:
+                         incluir_cliente: bool = False) -> list:
     """Quem recebe o alerta e por qual canal.
 
     O alerta é acompanhamento de tarefa: vai para quem executa e para quem
@@ -635,8 +495,8 @@ def destinatarios_alerta(tarefa: Tarefa, subs_map: dict = None, niveis: int = 0,
       confundir com o usuário do tipo cliente: esse é pessoa, entra como
       responsável da tarefa e recebe sempre, pelos dois canais.
 
-    Canal: WhatsApp, no número que o ZapContábil tem para aquele e-mail; e-mail
-    só como reserva de quem não tem número em lugar nenhum.
+    Canal: WhatsApp no telefone do cadastro; e-mail só como reserva de quem não
+    tem número.
 
     `subs_map` {ausente_id: substituto}: quem está de férias/doença é trocado
     pelo substituto (e o gestor do ausente continua na cópia, quando ligada).
@@ -649,20 +509,13 @@ def destinatarios_alerta(tarefa: Tarefa, subs_map: dict = None, niveis: int = 0,
         if not pessoa:
             return
         cliente = eh_cliente(pessoa)
-        for canal, endereco, uid in canais_da_pessoa(pessoa, zap):
-            # A chave inclui o atendente, não só o endereço. Todo o escritório
-            # recebe no MESMO número (a linha única), e uma chave só de endereço
-            # colapsaria responsável e supervisor numa mensagem: dois avisos que
-            # precisam cair em duas contas diferentes.
-            marca = f"{canal}:{endereco}:{uid or ''}"
+        for canal, endereco in canais_da_pessoa(pessoa):
+            marca = f"{canal}:{endereco}"
             if not endereco or marca in vistos:
                 continue
             vistos.add(marca)
-            item = {"papel": "cliente" if cliente else papel, "nome": pessoa.nome,
-                    "canal": canal, "endereco": endereco}
-            if uid not in (None, ""):
-                item["zap_user_id"] = uid
-            dest.append(item)
+            dest.append({"papel": "cliente" if cliente else papel, "nome": pessoa.nome,
+                         "canal": canal, "endereco": endereco})
 
     # Lista vazia cai no principal: tarefa gravada antes do M2M existir aparece
     # na varredura e ficava sem destinatario nenhum, entao o alerta dela nao
@@ -678,22 +531,21 @@ def destinatarios_alerta(tarefa: Tarefa, subs_map: dict = None, niveis: int = 0,
     empresa = tarefa.empresa if incluir_cliente else None
     if empresa:
         tel = normalizar_telefone(empresa.telefone)
-        if tel and f"whatsapp:{tel}:" not in vistos:
-            vistos.add(f"whatsapp:{tel}:")
+        if tel and f"whatsapp:{tel}" not in vistos:
+            vistos.add(f"whatsapp:{tel}")
             dest.append({"papel": "empresa", "nome": formatar_razao(empresa.razao_social),
                          "canal": "whatsapp", "endereco": tel})
         for em in separar_emails(empresa.email):
-            if f"email:{em}:" not in vistos:
-                vistos.add(f"email:{em}:")
+            if f"email:{em}" not in vistos:
+                vistos.add(f"email:{em}")
                 dest.append({"papel": "empresa", "nome": formatar_razao(empresa.razao_social),
                              "canal": "email", "endereco": em})
     return dest
 
 
-async def _enviar(canal: str, endereco: str, assunto: str, mensagem: str, cfg: dict,
-                  zap_user_id=None) -> dict:
+async def _enviar(canal: str, endereco: str, assunto: str, mensagem: str, cfg: dict) -> dict:
     if canal == "whatsapp":
-        return await send_whatsapp_message(endereco, mensagem, cfg, user_id=zap_user_id)
+        return await send_whatsapp_message(endereco, mensagem, cfg)
     if canal == "email":
         return send_email(endereco, assunto, _texto_simples(mensagem), cfg)
     return {"success": False, "error": f"canal desconhecido: {canal}"}
@@ -729,8 +581,6 @@ async def check_and_send_alerts(db: Session, faixa: str = "vence_hoje", ensaio: 
 
     now = datetime.now()
     subs_map = mapa_substitutos(db)
-    # Uma consulta por varredura, não uma por destinatário.
-    zap = await carregar_zap(cfg)
 
     # Bloqueados somem dos alertas também, pela MESMA regra da tela: empresa
     # bloqueada, ou todos os responsáveis bloqueados (`visibilidade.py`).
@@ -775,8 +625,8 @@ async def check_and_send_alerts(db: Session, faixa: str = "vence_hoje", ensaio: 
             item["venc_data"] = tarefa.data_vencimento.strftime("%d/%m")
 
         despachos = []
-        for d in destinatarios_alerta(tarefa, subs_map, niveis, zap, incluir_cliente):
-            marca = f"{d['canal']}:{d['endereco']}:{d.get('zap_user_id') or ''}"
+        for d in destinatarios_alerta(tarefa, subs_map, niveis, incluir_cliente=incluir_cliente):
+            marca = f"{d['canal']}:{d['endereco']}"
             caixas.setdefault(marca, {"dest": d, "itens": []})["itens"].append(item)
             despachos.append(d)
 
@@ -805,7 +655,7 @@ async def check_and_send_alerts(db: Session, faixa: str = "vence_hoje", ensaio: 
         if ensaio:
             registro.update({"enviado": False, "skipped": False, "ensaio": True, "mensagem": texto})
         else:
-            r = await _enviar(d["canal"], d["endereco"], assunto, texto, cfg, d.get("zap_user_id"))
+            r = await _enviar(d["canal"], d["endereco"], assunto, texto, cfg)
             registro.update({"enviado": r.get("success", False),
                              "skipped": r.get("skipped", False), "detalhe": r})
         mensagens.append(registro)

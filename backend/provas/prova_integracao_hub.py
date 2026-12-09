@@ -62,7 +62,7 @@ def checa(n, descricao, condicao, extra=""):
 enviados = []
 
 
-async def zap_falso(phone, message, cfg, user_id=None):
+async def zap_falso(phone, message, cfg, user_id=None, **kw):
     enviados.append((phone, message))
     return {"success": True}
 

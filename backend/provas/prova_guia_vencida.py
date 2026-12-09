@@ -55,7 +55,7 @@ def checa(n, descricao, condicao):
 SAIU = []
 
 
-async def zap_falso(phone, message, cfg, user_id=None):
+async def zap_falso(phone, message, cfg, user_id=None, **kw):
     SAIU.append(("whatsapp", phone))
     return {"success": True}
 

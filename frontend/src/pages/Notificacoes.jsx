@@ -14,8 +14,6 @@ export default function Notificacoes() {
   const [ensaio, setEnsaio] = useState(null);
   const [ensaiando, setEnsaiando] = useState(false);
   const [msgAberta, setMsgAberta] = useState(null);
-  const [zap, setZap] = useState(null);
-  const [conferindoZap, setConferindoZap] = useState(false);
 
   useEffect(() => { load(); }, []);
 
@@ -30,17 +28,6 @@ export default function Notificacoes() {
 
   const set = (k, v) => setCfg((c) => ({ ...c, [k]: v }));
   const bool = (v) => String(v) === '1' || v === true;
-
-  // Cruza os colaboradores daqui com os usuários cadastrados no ZapContábil.
-  const conferirZap = async () => {
-    setConferindoZap(true); setMsg(null);
-    try {
-      const { data } = await configuracaoAPI.zapUsuarios();
-      setZap(data);
-    } catch (e) {
-      setMsg({ ok: false, txt: mensagemDeErro(e, 'Erro ao consultar o ZapContábil') });
-    } finally { setConferindoZap(false); }
-  };
 
   // Ensaio: roda a verificação de agora e mostra o que sairia, sem enviar.
   const rodarEnsaio = async () => {
@@ -59,7 +46,6 @@ export default function Notificacoes() {
       // Só envia segredos se o usuário digitou algo (senão mantém o guardado).
       const payload = { ...cfg };
       if (!payload.smtp_pass) delete payload.smtp_pass;
-      if (!payload.zap_api_key) delete payload.zap_api_key;
       if (!payload.openai_api_key) delete payload.openai_api_key;
       const { data } = await configuracaoAPI.putNotificacoes(payload);
       setCfg(data);
@@ -81,7 +67,6 @@ export default function Notificacoes() {
       // Salva o que está na tela ANTES de testar (o teste usa a config salva).
       const payload = { ...cfg };
       if (!payload.smtp_pass) delete payload.smtp_pass;
-      if (!payload.zap_api_key) delete payload.zap_api_key;
       if (!payload.openai_api_key) delete payload.openai_api_key;
       const { data: salvo } = await configuracaoAPI.putNotificacoes(payload);
       setCfg(salvo);
@@ -99,7 +84,6 @@ export default function Notificacoes() {
     try {
       const payload = { ...cfg };
       if (!payload.smtp_pass) delete payload.smtp_pass;
-      if (!payload.zap_api_key) delete payload.zap_api_key;
       if (!payload.openai_api_key) delete payload.openai_api_key;
       const { data: salvo } = await configuracaoAPI.putNotificacoes(payload);
       setCfg(salvo);
@@ -122,13 +106,12 @@ export default function Notificacoes() {
     try {
       const payload = { ...cfg };
       if (!payload.smtp_pass) delete payload.smtp_pass;
-      if (!payload.zap_api_key) delete payload.zap_api_key;
       if (!payload.openai_api_key) delete payload.openai_api_key;
       await configuracaoAPI.putNotificacoes(payload);
       const { data } = await configuracaoAPI.testarWhatsapp(numero);
       setMsg(data.success
-        ? { ok: true, txt: `WhatsApp de teste enviado para ${numero}.` }
-        : { ok: false, txt: `Não enviou: ${data.error || 'verifique o WhatsApp/ZAP'}` });
+        ? { ok: true, txt: `WhatsApp de teste na fila do Konnect para ${numero}. Sai no horário de atendimento.` }
+        : { ok: false, txt: `Não enviou: ${data.error || 'verifique o Konnect'}` });
     } catch (e) {
       setMsg({ ok: false, txt: mensagemDeErro(e, 'Erro ao testar WhatsApp') });
     }
@@ -257,19 +240,22 @@ export default function Notificacoes() {
         {/* WhatsApp */}
         <div className="card">
           <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2"><MessageCircle size={18} className="text-primary-700" /><h2 className="font-semibold">WhatsApp (ZapContábil)</h2></div>
+            <div className="flex items-center gap-2"><MessageCircle size={18} className="text-primary-700" /><h2 className="font-semibold">WhatsApp (Konnect)</h2></div>
             <Toggle chave="whatsapp_ativo" label="Envio de WhatsApp ativo" />
           </div>
-          <div className="grid grid-cols-2 gap-4">
-            <Campo chave="zap_url" label="URL da API" ph="https://api-bps4.zapcontabil.chat" />
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">API Key</label>
-              <input type="password" value={cfg.zap_api_key ?? ''} onChange={(e) => set('zap_api_key', e.target.value)} className="input-field"
-                placeholder={cfg.zap_api_key_set ? '•••••• (guardada, deixe vazio p/ manter)' : 'token da API'} />
-            </div>
-            <Campo chave="zap_phone" label="Número de envio" ph="5521999998888" />
-            <Campo chave="zap_connection_from" label="Conexão (connectionFrom)" ph="0" />
-          </div>
+          {/* A chave do Konnect mora só na variável KONNECT_API_KEY do servidor:
+              a tela diz se ela existe, nunca mostra nem recebe o valor. */}
+          <p className="text-sm text-gray-700">
+            Chave da API do Konnect:{' '}
+            {cfg.konnect_configurado
+              ? <span className="text-green-700 font-medium">configurada no servidor</span>
+              : <span className="text-red-700 font-medium">falta a variável KONNECT_API_KEY no servidor</span>}
+            {' '}• envia por <span className="font-mono">{cfg.konnect_url || '-'}</span>
+          </p>
+          <p className="text-xs text-gray-500 mt-1">
+            Cada pessoa recebe no celular do próprio cadastro, enviado pelo WhatsApp da BPS4. O Konnect
+            põe a mensagem na fila e manda no horário de atendimento. Só celular do Brasil.
+          </p>
           <div className="border-t border-gray-100 mt-4 pt-4 flex items-end gap-3">
             <div className="flex-1">
               <label className="block text-sm font-medium text-gray-700 mb-1">Testar envio para (número)</label>
@@ -303,74 +289,6 @@ export default function Notificacoes() {
           </div>
         </div>
 
-        {/* Conferência do cadastro. O alerta do time sai pelo número que o Zap
-            tem para aquele e-mail; e-mail escrito diferente nos dois cadastros
-            joga a pessoa em silêncio para o canal de reserva -- ela recebe por
-            e-mail e ninguém percebe que o WhatsApp nunca chegou. */}
-        <div className="card">
-          <div className="flex items-center gap-2 mb-1">
-            <MessageCircle size={18} className="text-green-600" />
-            <h2 className="text-xl font-semibold">Colaboradores no ZapContábil</h2>
-          </div>
-          <p className="text-xs text-gray-500 mb-3">
-            O aviso do time vai para a linha única do escritório levando o <strong>login</strong> do
-            colaborador, e é o que faz o atendimento nascer na conta dele em vez de cair num balaio comum.
-            O login é o <strong>atendente</strong> no Zap, achado pelo e-mail. O <strong>contato</strong>{' '}
-            só entra como reserva, para quem não tem login lá. Quem não casar em nenhum dos dois recebe
-            por e-mail sem avisar ninguém, e é por isso que esta conferência existe.
-          </p>
-          <button onClick={conferirZap} disabled={conferindoZap} className="btn-secondary flex items-center gap-2">
-            <MessageCircle size={16} /> {conferindoZap ? 'Consultando…' : 'Conferir cadastro'}
-          </button>
-
-          {zap && (
-            <div className="mt-3 border-t border-gray-100 pt-3 text-sm">
-              <p className="mb-2">
-                <strong>{zap.atendentes}</strong> atendente(s) no Zap •{' '}
-                <strong>{zap.contatos_com_numero}</strong> contato(s) com número • linha do escritório:{' '}
-                <span className="font-mono">{zap.linha || 'não configurada'}</span>
-              </p>
-              {zap.atendentes === 0 && (
-                <p className="text-xs text-red-700 mb-1">
-                  A API não devolveu atendente nenhum. Confira a chave e se o canal está ativo:
-                  sem isso ninguém do time recebe pelo painel.
-                </p>
-              )}
-              {!zap.linha && (
-                <p className="text-xs text-red-700 mb-1">
-                  O “número de origem” está vazio no bloco do WhatsApp. É a linha para onde o aviso do
-                  time vai. Sem ela, cada um cai no telefone do próprio cadastro.
-                </p>
-              )}
-              {zap.com_login?.length > 0 && (
-                <p className="text-xs text-green-800 mb-1">
-                  ✓ {zap.com_login.length} com login no Zap, o aviso cai na conta de cada um:{' '}
-                  {zap.com_login.map((c) => c.nome).join(', ')}
-                </p>
-              )}
-              {zap.so_contato?.length > 0 && (
-                <p className="text-xs text-amber-700 mb-1">
-                  ⚠ Sem login, só contato, recebem no número próprio e sem atendimento direcionado:{' '}
-                  {zap.so_contato.map((c) => c.nome).join(', ')}
-                </p>
-              )}
-              {zap.fora_do_zap?.length > 0 && (
-                <p className="text-xs text-gray-600 mb-1">
-                  Não achei no Zap (confira a grafia do e-mail):{' '}
-                  {zap.fora_do_zap.map((c) => `${c.nome}${c.telefone_no_tareffas ? ' (usa o telefone daqui)' : ' (vai por e-mail)'}`).join(', ')}
-                </p>
-              )}
-              <details className="mt-2">
-                <summary className="text-xs text-gray-400 cursor-pointer">campos que a API devolveu</summary>
-                <p className="text-[11px] text-gray-500 font-mono mt-1">
-                  contato: {zap.campos_contato?.join(', ') || '-'}<br />
-                  usuário: {zap.campos_usuario?.join(', ') || '-'}
-                </p>
-              </details>
-            </div>
-          )}
-        </div>
-
         {/* Ensaio. Existe porque o alerta de verdade sai para o WhatsApp e o
             e-mail do CLIENTE: conferir a régua em produção, sem isto, seria
             mandar mensagem para cliente real. Roda a mesma lógica do horário
@@ -386,10 +304,8 @@ export default function Notificacoes() {
           </p>
           <p className="text-xs text-gray-500 mb-3">
             <MessageCircle size={12} className="inline text-green-600" /> Gente do escritório
-            (<strong>responsável</strong> e <strong>supervisor</strong>) recebe na <strong>linha única</strong>{' '}
-            do escritório: o aviso vai com o <em>login</em> dela no ZapContábil (achado pelo e-mail) e o
-            atendimento nasce na conta dela. Quem não tem login lá cai no telefone do cadastro e, faltando
-            ele, no e-mail.{' '}
+            (<strong>responsável</strong> e <strong>supervisor</strong>) recebe no WhatsApp do{' '}
+            <strong>celular do próprio cadastro</strong>, pelo Konnect; faltando o celular, no e-mail.{' '}
             <Mail size={12} className="inline text-blue-600" /> Usuário do tipo <strong>cliente</strong>{' '}
             recebe pelos <strong>dois</strong> canais: ele não abre o painel e não tem supervisor de
             rede. A cadeia de gestores e a empresa ficam de fora, salvo se você ligar em

@@ -57,7 +57,7 @@ SAIU = []
 REDE_OK = {"valor": True}
 
 
-async def zap_falso(phone, message, cfg, user_id=None):
+async def zap_falso(phone, message, cfg, user_id=None, **kw):
     SAIU.append(("whatsapp", phone))
     return {"success": REDE_OK["valor"]}
 
@@ -218,7 +218,7 @@ checa(10, f"Enviar ao cliente da tela: {r.status_code}, saiu {SAIU}, tarefa {tar
 # o e-mail já ter saído. Antes, a transação caía, o envio real sumia do banco
 # e o lote inteiro dava 500. Agora cada envio fica registrado na hora, a falha
 # de um destinatário não derruba os outros, e o lote segue.
-async def zap_explode(phone, message, cfg, user_id=None):
+async def zap_explode(phone, message, cfg, user_id=None, **kw):
     SAIU.append(("whatsapp", phone))
     raise RuntimeError("timeout de rede")
 whatsapp.send_whatsapp_message = zap_explode

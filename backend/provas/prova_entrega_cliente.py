@@ -56,7 +56,7 @@ enviados = []
 FALHA_ZAP = {"ok": True}
 FALHA_MAIL = {"ok": True}
 
-async def zap_falso(phone, mensagem, cfg, user_id=None):
+async def zap_falso(phone, mensagem, cfg, user_id=None, **kw):
     enviados.append(("whatsapp", phone, mensagem, 0))
     return {"success": FALHA_ZAP["ok"], "error": None if FALHA_ZAP["ok"] else "zap fora do ar"}
 

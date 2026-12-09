@@ -17,9 +17,8 @@ sys.path.insert(0, RAIZ)
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 from app.services.whatsapp import (destinatarios_alerta,  # noqa: E402
-                                   normalizar_telefone, mapa_numero_por_email,
-                                   mapa_userid_por_email, eh_cliente,
-                                   montar_payload_zap, montar_resumo, urgencia_curta,
+                                   normalizar_telefone, eh_cliente,
+                                   montar_resumo, urgencia_curta,
                                    faixa_da_tarefa, FAIXAS, folego_ate_vencer)
 
 ok = True
@@ -93,39 +92,19 @@ check("gestor NÃO entra por padrão", not any(x["papel"] == "gestor" for x in d
 check("empresa NÃO entra por padrão", not any(x["papel"] == "empresa" for x in d))
 check("nenhum e-mail: todo mundo tem número", [x for x in d if x["canal"] == "email"] == [])
 
-print("\n=== 3a. o escritório recebe na LINHA ÚNICA, separado pelo userId ===")
-# É assim de verdade: o colaborador não tem WhatsApp próprio no Zap, tem login.
-LINHA = "5521971985815"
-zap_linha = {"linha": LINHA, "numero": {},
-             "user_id": {"analista@bps4.com": 3, "sup@bps4.com": 4}}
-d = destinatarios_alerta(T([analista], sup, None), {}, 0, zap=zap_linha)
-check("os dois vão para o mesmo número", [x["endereco"] for x in d] == [LINHA, LINHA], str(d))
-check("mas em contas diferentes", [x.get("zap_user_id") for x in d] == [3, 4])
-check("são dois despachos, não um", len(d) == 2, f"({len(d)})")
-check("o e-mail do colaborador não vira endereço de entrega",
-      not any(x["canal"] == "email" for x in d))
-
-# Sem login no Zap não há como direcionar: vale o número do cadastro.
-d = destinatarios_alerta(T([sup], None, None), {}, 0,
-                         zap={"linha": LINHA, "numero": {}, "user_id": {}})
-check("sem login, cai no telefone do cadastro", d[0]["endereco"] == "5521988880004")
-check("e sem userId", "zap_user_id" not in d[0])
-# Sem login e sem telefone: e-mail.
-semtel2 = U(60, "Sem Nada No Zap", "semzap@bps4.com")
-d = destinatarios_alerta(T([semtel2], None, None), {}, 0,
-                         zap={"linha": LINHA, "numero": {}, "user_id": {}})
-check("sem login e sem telefone, vai por e-mail", d[0]["canal"] == "email")
-# Linha não configurada: não inventa destino.
-d = destinatarios_alerta(T([analista], None, None), {}, 0,
-                         zap={"linha": "", "user_id": {"analista@bps4.com": 3}, "numero": {}})
-check("sem a linha configurada, usa o telefone do cadastro", d[0]["endereco"] == "5521988880003")
-
-# Duas pessoas SEM login no Zap e com o mesmo telefone: aí sim é um só.
+print("\n=== 3a. Konnect: cada pessoa no próprio celular do cadastro ===")
+# Desde 2026-12-09 não há linha única nem userId: o número é o do cadastro.
+d = destinatarios_alerta(T([analista], sup, None))
+check("responsável e supervisor em números diferentes",
+      [x["endereco"] for x in d] == ["5521988880003", "5521988880004"], str(d))
+check("nenhum despacho leva id de atendente", all("zap_user_id" not in x for x in d))
+semtel2 = U(60, "Sem Telefone", "semtel@bps4.com")
+d = destinatarios_alerta(T([semtel2], None, None))
+check("sem telefone, vai por e-mail", [(x["canal"], x["endereco"]) for x in d] == [("email", "semtel@bps4.com")])
 gemeo_a = U(61, "Gêmeo A", "a1@bps4.com", telefone="21955551111")
 gemeo_b = U(62, "Gêmeo B", "b1@bps4.com", telefone="21955551111")
-d = destinatarios_alerta(T([gemeo_a, gemeo_b], None, None), {}, 0,
-                         zap={"linha": LINHA, "numero": {}, "user_id": {}})
-check("mesmo número sem atendente não duplica", len(d) == 1, f"({len(d)})")
+d = destinatarios_alerta(T([gemeo_a, gemeo_b], None, None))
+check("mesmo número não duplica", len(d) == 1, f"({len(d)})")
 
 # Os dois alargamentos, quando ligados na tela.
 d = destinatarios_alerta(T([analista], sup, cli), {}, niveis=2)
@@ -138,85 +117,6 @@ trio = [(x["papel"], x["canal"], x["endereco"]) for x in d]
 check("com a empresa ligada, ela recebe por WhatsApp", ("empresa", "whatsapp", "5521977770000") in trio)
 check("e também por e-mail", ("empresa", "email", "fin@mark.com") in trio)
 check("sem trazer gestor junto", not any(x["papel"] == "gestor" for x in d))
-
-print("\n=== 3b. o número vem dos CONTATOS do Zap, casado pelo e-mail ===")
-# Contact tem number e email; User tem email e id, mas NÃO tem telefone.
-contatos = [
-    {"id": 7, "name": "Analista", "email": "ANALISTA@bps4.com", "number": "21977771111"},
-    {"id": 8, "name": "Bloqueado", "email": "bloq@bps4.com", "number": "21977772222", "blocked": True},
-    {"id": 9, "name": "Sem Numero", "email": "semnum@bps4.com"},
-    {"id": 10, "name": "Sem Email", "number": "21977773333"},
-    "linha inválida",
-]
-num = mapa_numero_por_email(contatos)
-check("e-mail vira chave em minúsculas", "analista@bps4.com" in num, str(num))
-check("contato bloqueado fica de fora", "bloq@bps4.com" not in num)
-check("contato sem número fica de fora", "semnum@bps4.com" not in num)
-check("contato sem e-mail fica de fora", len(num) == 1)
-check("lista vazia ou nula não quebra", mapa_numero_por_email([]) == {} and mapa_numero_por_email(None) == {})
-
-usuarios = [
-    {"id": 3, "name": "Analista", "email": "analista@bps4.com", "enabled": True},
-    {"id": 4, "name": "Desligado", "email": "off@bps4.com", "enabled": False},
-    {"id": 5, "name": "Sem Email", "enabled": True},
-    {"id": 6, "name": "Legado", "email": "legado@bps4.com"},
-]
-uid = mapa_userid_por_email(usuarios)
-check("atendente ativo entra", uid.get("analista@bps4.com") == 3, str(uid))
-check("atendente desabilitado fica de fora", "off@bps4.com" not in uid)
-check("sem e-mail fica de fora", "5" not in str(uid.values()))
-check("sem o campo enabled é tratado como ativo", uid.get("legado@bps4.com") == 6)
-# O swagger devolve o id como string e o envio quer inteiro.
-convertido = mapa_userid_por_email([{"id": "42", "email": "s@x.com"}])
-check("id em texto vira inteiro", convertido["s@x.com"] == 42 and isinstance(convertido["s@x.com"], int),
-      repr(convertido))
-esquisito = mapa_userid_por_email([{"id": "abc", "email": "e@x.com"}])
-check("id que não é número passa como veio", esquisito["e@x.com"] == "abc")
-
-# Sem linha configurada: o teste isola a via do número de contato.
-zap = {"linha": "", "numero": num, "user_id": uid}
-
-# O número do Zap tem precedência sobre o telefone digitado no Tareffas, e o
-# atendimento nasce na conta do atendente.
-d = destinatarios_alerta(T([analista], None, None), {}, 0, zap=zap)
-check("o número do contato do Zap vence o do cadastro local",
-      (d[0]["canal"], d[0]["endereco"]) == ("whatsapp", "5521977771111"), str(d))
-check("vai com o userId do atendente", d[0].get("zap_user_id") == 3)
-
-# Quem não está nos contatos cai no telefone local, e sem userId.
-d = destinatarios_alerta(T([sup], None, None), {}, 0, zap=zap)
-check("quem não é contato usa o telefone do Tareffas", d[0]["endereco"] == "5521988880004")
-check("e vai sem userId, porque não é atendente lá", "zap_user_id" not in d[0])
-
-# E-mail com grafia diferente não casa: cai na reserva.
-outro_email = U(40, "Grafia Diferente", "analista@BPS4.com.br")
-d = destinatarios_alerta(T([outro_email], None, None), {}, 0, zap=zap)
-check("domínio diferente não casa e cai no e-mail", d[0]["canal"] == "email")
-check("destinatário por e-mail nunca leva userId", "zap_user_id" not in d[0])
-
-# Cliente é contato, não atendente: nunca recebe atribuição de atendimento.
-d = destinatarios_alerta(T([], None, cli), {}, 0, zap=zap, incluir_cliente=True)
-check("empresa não leva userId", d and all("zap_user_id" not in x for x in d))
-
-print("\n=== 3c. o payload do envio ao Zap ===")
-# Aviso do escritório: atendimento novo, na conta do atendente.
-p = montar_payload_zap("oi", 0, 7)
-check("leva o userId", p.get("userId") == 7)
-check("como inteiro, não texto", isinstance(p["userId"], int))
-check("id em texto também vira inteiro", montar_payload_zap("oi", 0, "7")["userId"] == 7)
-check("abre atendimento novo", p.get("ticketStrategy") == "create")
-check("mantém body e connectionFrom", p["body"] == "oi" and p["connectionFrom"] == 0)
-
-# Sem atendente (cliente, empresa): continua a conversa que já existe.
-p = montar_payload_zap("oi", 2)
-check("cliente não leva userId", "userId" not in p)
-check("nem ticketStrategy: a conversa dele não pode ser picotada",
-      "ticketStrategy" not in p, str(p))
-check("connectionFrom é respeitado", p["connectionFrom"] == 2)
-check("userId vazio conta como ausente", "userId" not in montar_payload_zap("oi", 0, ""))
-check("userId nulo conta como ausente", "userId" not in montar_payload_zap("oi", 0, None))
-check("id que não é número passa como veio",
-      montar_payload_zap("oi", 0, "abc")["userId"] == "abc")
 
 print("\n=== 3d. o resumo: uma mensagem por pessoa, não uma por tarefa ===")
 itens = [
@@ -346,13 +246,6 @@ check("cliente sem e-mail vai só no WhatsApp",
 so_mail_u = U(55, "Só E-mail", "so@x.com", tipo="cliente")
 check("cliente sem telefone vai só no e-mail",
       [x["canal"] for x in destinatarios_alerta(T([so_mail_u], None, None))] == ["email"])
-
-# Cliente não é atendente do Zap: não pode levar atribuição de atendimento.
-zap_com_cliente = {"numero": {"dona@markbuilding.com": "5521966665555"},
-                   "user_id": {"dona@markbuilding.com": 99}}
-d = destinatarios_alerta(T([cliente_u], None, None), {}, 0, zap=zap_com_cliente)
-check("cliente nunca leva userId, mesmo constando como atendente",
-      all("zap_user_id" not in x for x in d))
 
 # Cliente como responsável não tem supervisor, e o alerta não inventa um.
 d = destinatarios_alerta(T([cliente_u], None, None))

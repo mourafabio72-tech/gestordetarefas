@@ -1,5 +1,11 @@
 # Disparo de mensagens: WhatsApp e E-mail (Tareffas)
 
+> **Atualização 2026-12-09:** o WhatsApp saiu do ZapContábil (desligado) e passou
+> para a API do **Konnect** (`KONNECT_API_KEY`). Onde este guia fala de ZapContábil,
+> `ZAP_*`, linha única do escritório ou `userId` de atendente, vale como histórico:
+> hoje cada pessoa recebe no telefone do próprio cadastro. Fonte atual: `README.md`
+> (seção WhatsApp) e `services/whatsapp.py`.
+
 Guia completo do sistema de notificações do **Tareffas**: como funciona, como
 configurar, as regras de disparo, e **como reimplementar** o mesmo mecanismo em
 outro app. Escrito a partir do código real (`backend/app/services/*`).

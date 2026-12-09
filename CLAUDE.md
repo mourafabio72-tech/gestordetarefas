@@ -176,7 +176,7 @@ Atenção: **o EasyPanel descarta variável cujo valor começa com ponto.**
 | Banco | `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, `DB_NAME`, ou `DATABASE_URL` inteira |
 | Sessão | `SECRET_KEY` (assina o JWT de 8 horas) |
 | Admin inicial | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NOME` |
-| WhatsApp (Zap Contábil) | `ZAP_API_URL`, `ZAP_API_KEY`, `ZAP_CONNECTION_FROM`, `ZAP_PHONE` |
+| WhatsApp (Konnect, desde 2026-12-09) | `KONNECT_API_KEY` (só na variável: nunca no banco nem na tela, que só diz se existe) e `KONNECT_URL` (opcional, só https em `zoaria.com.br`). O ZapContábil foi desligado e as variáveis `ZAP_*` saíram |
 | E-mail | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_TLS` |
 | Alertas | `ALERT_DAYS_BEFORE`, `ALERT_GESTOR_NIVEIS`, `TEAMS_WEBHOOK_URL` |
 | Links públicos | `PUBLIC_URL`, `UPLOAD_DIR` |
@@ -212,6 +212,15 @@ supervisor  = gestor do principal > gestor do setor > supervisor da obrigação
 
 ## Quirks que já custaram tempo
 
+- **WhatsApp é o Konnect desde 2026-12-09** (`services/whatsapp.py`, único lugar
+  que fala com a API: `POST /api/v1/mensagens`, Bearer). O Konnect só ENVIA, põe
+  na fila e manda no horário de atendimento, só para celular do Brasil. Não há
+  mais linha única do escritório nem `userId` de atendente: cada pessoa recebe no
+  telefone do PRÓPRIO cadastro, e sem telefone cai no e-mail. `success` no
+  retorno quer dizer "na fila"; tempo esgotado avisa que pode ter entrado. A
+  entrega ao cliente manda `referencia=tareffas:envio:<id>` para o Konnect não
+  repetir. Chave só em `KONNECT_API_KEY`; as chaves `zap_*` antigas no banco são
+  ignoradas. Prova: `provas/prova_konnect.py`.
 - **A razão social é GRAVADA formatada** (só a inicial maiúscula, desde
   2026-10-26, pedido do Fábio): eventos `before_insert`/`before_update` da
   `Empresa` em `models.py`, e `init_db.formatar_razoes_gravadas` no boot para as

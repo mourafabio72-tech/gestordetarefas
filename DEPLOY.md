@@ -7,7 +7,7 @@ Guia de deploy do app em `https://gestordetarefas.zoaria.com.br`.
 - **Backend:** FastAPI + PostgreSQL + JWT (Bearer em localStorage)
 - **Frontend:** React/Vite → build estático servido por nginx (proxy `/api` → backend)
 - **3 containers** via `docker-compose.yml`: `db` (Postgres) · `backend` · `frontend`
-- **Extras:** alertas WhatsApp (Zap Contábil), scheduler (8h/14h/18h), Teams webhook
+- **Extras:** alertas WhatsApp (Konnect), scheduler (8h/14h/18h), Teams webhook
 - **Login:** próprio do app (JWT). Entra no hub `zoaria.com.br` só como card do catálogo
   (módulo `operacional`), **sem** SSO por cookie.
 
@@ -40,9 +40,8 @@ Servidor: `2.25.192.225:3000` (mesmo projeto dos outros apps Zoaria).
 | `ADMIN_EMAIL` | sim | admin inicial (criado só na 1ª subida, se a tabela estiver vazia) |
 | `ADMIN_PASSWORD` | sim | senha do admin inicial |
 | `ADMIN_NOME` | não | default: `Administrador` |
-| `ZAP_API_KEY` | p/ WhatsApp | sem ela, os alertas de WhatsApp não são enviados |
-| `ZAP_API_URL` | não | default: `https://api-bps4.zapcontabil.chat` |
-| `ZAP_PHONE` | não | default: `5521971985815` |
+| `KONNECT_API_KEY` | p/ WhatsApp | chave da API do Konnect (`knk_...`); sem ela, os avisos de WhatsApp não saem |
+| `KONNECT_URL` | não | default: `https://app-konnect.zoaria.com.br`; só vale https em `zoaria.com.br` |
 | `ALERT_DAYS_BEFORE` | não | default: `3` |
 | `TEAMS_WEBHOOK_URL` | não | alertas no Teams (opcional) |
 

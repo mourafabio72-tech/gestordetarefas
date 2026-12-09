@@ -1,6 +1,6 @@
 """Convite de primeiro acesso: gera um token, monta o link de ativação e envia
 pelo canal certo. Regra de canal pelo TIPO do usuário:
-  - cliente  -> WhatsApp (ZapContábil) no telefone; sem telefone, cai no e-mail.
+  - cliente  -> WhatsApp (Konnect) no telefone; sem telefone, cai no e-mail.
   - colaborador -> e-mail (SMTP).
 A pessoa abre o link e define a própria senha (o admin nunca vê a senha)."""
 import secrets

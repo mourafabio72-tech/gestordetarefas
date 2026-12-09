@@ -46,7 +46,8 @@ async def enviar_alerta_usuario(
     current_user: Usuario = Depends(require_admin)
 ):
     from ..models import Tarefa, StatusTarefa
-    from ..services.whatsapp import send_whatsapp_message, format_task_message, _base_date
+    from ..services.whatsapp import (send_whatsapp_message, format_task_message, _base_date,
+                                     normalizar_telefone)
     from ..services import config as cfgmod
     from datetime import datetime
 
@@ -55,7 +56,11 @@ async def enviar_alerta_usuario(
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
 
     cfg = cfgmod.carregar(db)
-    zap_phone = cfg.get("zap_phone") or ""
+    # Konnect (2026-12-09): vai para o celular do cadastro da pessoa. No tempo
+    # do ZapContábil ia para a linha do escritório; o Konnect não tem isso.
+    fone = normalizar_telefone(usuario.telefone)
+    if not fone:
+        raise HTTPException(status_code=400, detail=f"{usuario.nome} não tem celular válido no cadastro.")
     # Quem responde pela tarefa e a LISTA, nao so o principal, e o que a tela
     # esconde nao se cobra aqui. A regra mora em `visibilidade.py` porque a
     # varredura automatica usa a mesma, e escrita duas vezes ela divergiria.
@@ -69,7 +74,7 @@ async def enviar_alerta_usuario(
         base = _base_date(tarefa)
         days_remaining = (base.date() - now.date()).days if base else 0
         message_wa = format_task_message(tarefa, days_remaining, usuario)
-        wa_result = await send_whatsapp_message(zap_phone, message_wa, cfg)
+        wa_result = await send_whatsapp_message(fone, message_wa, cfg)
 
         results.append({
             "tarefa_id": tarefa.id,

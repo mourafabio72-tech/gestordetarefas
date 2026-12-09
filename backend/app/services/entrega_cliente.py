@@ -151,7 +151,7 @@ async def entregar_saida(db, tarefa, enviado_por=None, ensaio=False, origem="tel
     `ensaio=True` devolve a lista de destinatários sem enviar nada.
     """
     from . import upload as up, config as cfgmod
-    from .whatsapp import destinatarios_cliente, carregar_zap, send_whatsapp_message
+    from .whatsapp import destinatarios_cliente, send_whatsapp_message
     from .email import send_email
     from .razao_social import formatar as formatar_razao
 
@@ -191,9 +191,6 @@ async def entregar_saida(db, tarefa, enviado_por=None, ensaio=False, origem="tel
     # que alguém abriu; a pergunta é quem: o sócio que paga ou o e-mail geral
     # que ninguém lê. O token do envio responde isso.
     base = (cfg.get("public_url") or "").rstrip("/")
-    # O documento do cliente não vai para atendente do escritório: quem recebe é
-    # o cliente, e o atendimento nasce na fila padrão da conexão.
-    await carregar_zap(cfg)
 
     resultados = []
     for d in destinos:
@@ -219,7 +216,10 @@ async def entregar_saida(db, tarefa, enviado_por=None, ensaio=False, origem="tel
             if d["canal"] == "whatsapp":
                 # Link, não arquivo: é o que se pode rastrear, e ainda dispensa o
                 # provedor aceitar o anexo.
-                r = await send_whatsapp_message(d["endereco"], msg["texto"], cfg)
+                # A referência é o envio: se este pedido se repetir, o Konnect
+                # devolve 200 e não manda de novo ao cliente.
+                r = await send_whatsapp_message(d["endereco"], msg["texto"], cfg,
+                                                referencia=f"tareffas:envio:{envio.id}")
             else:
                 # SÓ o link, sem anexo (decisão de 2026-09-21): o anexo sai do
                 # servidor do e-mail e o Tareffas nunca sabe se o cliente pegou.

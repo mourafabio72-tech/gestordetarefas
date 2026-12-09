@@ -9,7 +9,7 @@ Sistema de gestão de tarefas para empresas de contabilidade.
 - Cadastro de setores
 - Gestão de usuários
 - Controle de tarefas com prazos
-- Alertas de vencimento
+- Alertas de vencimento por e-mail e WhatsApp (pelo Konnect)
 - Filtros por empresa e status
 
 ## Stack
@@ -105,8 +105,24 @@ gestor-de-tarefas/
 1. Suba o código no GitHub
 2. No EasyPanel, crie um novo projeto
 3. Conecte o repositório GitHub
-4. Configure as variáveis de ambiente
+4. Configure as variáveis de ambiente (ver `DEPLOY.md`)
 5. Faça o deploy
+
+## WhatsApp (Konnect)
+
+Desde 2026-12-09 o WhatsApp sai pelo **Konnect** (`app-konnect.zoaria.com.br`), o
+app de atendimento da BPS4; o ZapContábil (Zappy) foi desligado.
+
+- Cliente único: `backend/app/services/whatsapp.py` (`send_whatsapp_message`),
+  `POST /api/v1/mensagens` com `Authorization: Bearer`.
+- Chave **só** na variável `KONNECT_API_KEY` do servidor (nunca no código, no
+  banco nem na tela). `KONNECT_URL` é opcional e só vale em https dentro de
+  `zoaria.com.br`; fora disso, o endereço padrão. Sem seguir redirecionamento.
+- O Konnect põe a mensagem na **fila** e manda no **horário de atendimento**.
+  Só celular do Brasil.
+- O número é sempre o do **cadastro** do Tareffas (usuário ou empresa). Não há
+  mais linha única do escritório nem login de atendente.
+- Prova: `backend/provas/prova_konnect.py`.
 
 ## Licença
 

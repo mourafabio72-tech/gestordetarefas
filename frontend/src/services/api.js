@@ -284,7 +284,6 @@ export const configuracaoAPI = {
   testarWhatsapp: (para) => api.post('/configuracao/notificacoes/testar-whatsapp', { para }),
   testarIA: () => api.post('/configuracao/notificacoes/testar-ia'),
   testarProvedorIA: (provedor) => api.post('/configuracao/ia/testar', { provedor }),
-  zapUsuarios: () => api.get('/configuracao/notificacoes/zap-usuarios'),
 };
 
 export const gruposAPI = {

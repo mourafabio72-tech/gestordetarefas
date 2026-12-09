@@ -68,7 +68,7 @@ def cab(email):
 enviados = []
 
 
-async def zap_falso(phone, mensagem, cfg, user_id=None):
+async def zap_falso(phone, mensagem, cfg, user_id=None, **kw):
     enviados.append(("whatsapp", phone))
     return {"success": True, "error": None}
 
