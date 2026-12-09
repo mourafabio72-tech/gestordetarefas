@@ -212,6 +212,13 @@ export default function Notificacoes() {
             <Campo chave="cobranca_dias_antes" label="Dias antes do prazo" tipo="number" hint="Cobra neste dia e no dia do prazo. 0 = só no dia." />
             <Campo chave="cobranca_intervalo_atraso" label="Atrasada: a cada N dias" tipo="number" hint="0 = não insiste depois do prazo." />
           </div>
+          <div className="grid grid-cols-3 gap-4 mt-4 items-start">
+            <Campo chave="cobranca_dia_mes" label="Disparo mensal: dia" tipo="number"
+              hint="Neste dia, cobra toda empresa com pendência, sem olhar prazo. 0 = não. No dia 1, roda depois da geração das tarefas (6h)." />
+            <div className="col-span-2 pt-7">
+              <Toggle chave="cobranca_regua_prazo" label="Também cobrar pelo prazo (dias antes, no dia e atrasada)" />
+            </div>
+          </div>
           <p className="text-xs text-gray-400 mt-2">
             O prazo é o prazo interno da tarefa, e, sem ele, o vencimento.
           </p>

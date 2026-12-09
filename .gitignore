@@ -39,3 +39,4 @@ graphify-out/
 
 # Config local do Claude Code: os hooks apontam para caminho absoluto desta maquina
 .claude/
+00_GENESIS/previas/

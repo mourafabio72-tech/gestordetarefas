@@ -151,6 +151,20 @@ check("última cobrança com fuso", (pv[a.id]["ultima_cobranca"] or "").endswith
 check("contagem de cobranças", pv[a.id]["cobrancas"] >= 1)
 check("carimbo por tarefa", all(t["cobrado_em"] for t in pv[a.id]["tarefas"]))
 
+print("\n=== 7c. disparo mensal ===")
+import app.services.cobranca_cliente as _cc
+real_hoje = _cc.hoje_local
+cfgmod.salvar(db, {"cobranca_cliente_ativo": "1", "cobranca_dia_mes": str(hoje.day),
+                   "cobranca_regua_prazo": "0"})
+for tt in db.query(Tarefa).all():
+    tt.cobrado_em = None
+db.commit()
+r = cob.regua(db, ensaio=True)
+check("no dia do mês cobra toda empresa com pendência", len(r) == len(cob.pendencias(db)), str(r))
+cfgmod.salvar(db, {"cobranca_dia_mes": str(hoje.day % 28 + 1)})
+check("fora do dia, sem régua pelo prazo, ninguém", cob.regua(db, ensaio=True) == [])
+cfgmod.salvar(db, {"cobranca_dia_mes": "0", "cobranca_regua_prazo": "1"})
+
 print("\n=== 8. catálogo do setor Cliente, com motivo ===")
 vazia = Obrigacao(nome="Comprovantes de pagamento", ativa=True, sentido="receber",
                   setor_id=cliente.id, alvo_modo="vinculadas")

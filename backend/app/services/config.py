@@ -30,6 +30,13 @@ DEFAULTS = {
     "cobranca_cliente_horario": "08:30",
     "cobranca_dias_antes": "3",          # cobra N dias antes do prazo (0 = não)
     "cobranca_intervalo_atraso": "3",    # atrasada: a cada M dias (0 = não insiste)
+    # Disparo mensal: neste dia do mês cobra TODA empresa com pendência, sem
+    # olhar prazo (pedido do Fábio, 2026-12-09). Vazio ou 0 = não. Roda no
+    # horário da régua, depois do gerador do dia 1 (06:00).
+    "cobranca_dia_mes": "1",
+    # A régua pelo prazo (dias antes, no dia, atrasada). Desligada, sobra só o
+    # disparo mensal.
+    "cobranca_regua_prazo": "1",
     # Um horário por FAIXA de urgência, não um horário para tudo. Cada faixa
     # tem cadência natural própria: planejamento de manhã, o que vence hoje com
     # insistência, e o atrasado uma vez por dia, martelar o atrasado quatro

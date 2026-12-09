@@ -346,9 +346,13 @@ def regua(db: Session, ensaio: bool = False) -> list:
     hoje = hoje_local()
     dias_antes = _int(cfg, "cobranca_dias_antes", 3)
     intervalo = _int(cfg, "cobranca_intervalo_atraso", 3)
+    dia_mes = _int(cfg, "cobranca_dia_mes", 0)
+    mensal = dia_mes > 0 and hoje.day == dia_mes
+    pelo_prazo = cfgmod.ativo(cfg, "cobranca_regua_prazo")
     saida = []
     for tarefas in pendencias(db).values():
-        if not any(dispara_hoje(prazo_do_cliente(t), hoje, dias_antes, intervalo) for t in tarefas):
+        if not mensal and not (pelo_prazo and any(
+                dispara_hoje(prazo_do_cliente(t), hoje, dias_antes, intervalo) for t in tarefas)):
             continue
         if cobrada_hoje(tarefas, hoje):
             continue
