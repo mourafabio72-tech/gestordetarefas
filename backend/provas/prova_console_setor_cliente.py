@@ -10,6 +10,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///" + tempfile.mktemp(suffix=".db
 from app.database import SessionLocal, Base, engine                      # noqa: E402
 from app.models import Empresa, Obrigacao, Tarefa, Setor, ObrigacaoExcecao  # noqa: E402
 import vincular_setor_cliente as v                                       # noqa: E402
+from app.services import gerador as _g                                   # noqa: E402
 
 ok = True
 def check(nome, cond, extra=""):
@@ -18,6 +19,8 @@ def check(nome, cond, extra=""):
     ok = ok and bool(cond)
 
 Base.metadata.create_all(bind=engine)
+def g_atende(eid, sid=None):
+    return _g._empresa_atende(db, eid, sid or cli.id)
 db = SessionLocal()
 cli = Setor(nome="Cliente"); fis = Setor(nome="Fiscal"); db.add_all([cli, fis]); db.commit()
 a, b, c = (Empresa(razao_social=n, cnpj=f"0000000000000{i}", ativo=True, bloqueado=False)
@@ -63,5 +66,18 @@ check("matriz: Delta sem matriz entra", d in mod.empresas, str(l4))
 check("matriz: Gama só Fiscal fica fora", c not in mod.empresas)
 check("matriz: o modelo também recebe", any(l.startswith("== extrato_banc") for l in l4))
 check("matriz: exceção respeitada", b not in comp.empresas)
+# --base email: Gama tem e-mail e matriz só Fiscal; Delta sem e-mail.
+c.email = "gama@exemplo.com"; db.commit()
+l5 = []
+r = v.executar(db, "11/2026", saida=l5.append, base_modo="email")
+check("email ensaio: aponta Gama na matriz", any("Marca Cliente na matriz: Gama" in l for l in l5), str(l5))
+check("email ensaio: não grava", not g_atende(c.id))
+r = v.executar(db, "11/2026", saida=l5.append, base_modo="email", valendo=True)
+check("email: Gama passa a atender Cliente", g_atende(c.id))
+check("email: Gama continua no Fiscal", g_atende(c.id, fis.id))
+check("email: Gama ganha tarefa de 11/2026",
+      db.query(Tarefa).filter(Tarefa.empresa_id == c.id, Tarefa.obrigacao_id == mod.id,
+                              Tarefa.competencia == "11/2026").count() == 1)
+check("email: Delta sem e-mail não ganha nada novo", r["marcadas"] == 1)
 print("\nRESULTADO:", "TUDO OK" if ok else "HÁ FALHAS")
 sys.exit(0 if ok else 1)

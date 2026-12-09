@@ -15,6 +15,11 @@ Opções:
   --base matriz           em vez do modelo, toda empresa ativa que atende o setor
                           Cliente na matriz (ou não tem matriz) recebe TODAS as
                           obrigações filtradas por --so, o modelo incluído
+  --base email            toda empresa ativa com e-mail no cadastro (ficha ou
+                          usuário-cliente). Na que tem matriz de setores sem o
+                          Cliente, marca o Cliente na matriz (sem responsável):
+                          sem isso o gerador não cria a tarefa. Empresa sem
+                          matriz nenhuma já atende tudo e não é tocada.
   --so comprovantes       só as obrigações com esse trecho no nome (repete)
   --excluir teste         empresa com esse trecho na razão social fica fora (repete)
 
@@ -47,7 +52,16 @@ def executar(db, competencia="11/2026", modelo=None, valendo=False, saida=print,
     if not cli:
         saida("Nenhuma obrigação ativa no setor Cliente."); return {"vinculos": 0, "criadas": 0}
     alvo = {o.id: g.empresas_alvo(db, o) for o in cli}
-    if base_modo == "matriz":
+    marcar = []
+    if base_modo == "email":
+        from app.models import Empresa, EmpresaSetorResponsavel
+        from app.services.cobranca_cliente import emails_da_empresa
+        ref = None
+        setor_id = cli[0].setor_id
+        base = [e for e in db.query(Empresa).filter(Empresa.ativo == True, Empresa.bloqueado != True)
+                .order_by(Empresa.razao_social).all() if emails_da_empresa(db, e)]
+        marcar = [e for e in base if not g._empresa_atende(db, e.id, setor_id)]
+    elif base_modo == "matriz":
         from app.models import Empresa
         ref = None
         setor_id = cli[0].setor_id
@@ -68,7 +82,16 @@ def executar(db, competencia="11/2026", modelo=None, valendo=False, saida=print,
             saida(f"Excluída: {formatar(e.razao_social)}")
         base = [e for e in base if e not in tirar]
     saida(f"Modelo: {ref.nome} ({len(base)} empresas)" if ref is not None
-          else f"Base: matriz do setor Cliente ({len(base)} empresas)")
+          else f"Base: {'empresas com e-mail' if base_modo == 'email' else 'matriz do setor Cliente'} ({len(base)} empresas)")
+    if base_modo == "email":
+        marcar = [e for e in marcar if e in base]
+        for e in marcar:
+            saida(f"Marca Cliente na matriz: {formatar(e.razao_social)}")
+        if valendo:
+            for e in marcar:
+                db.add(EmpresaSetorResponsavel(empresa_id=e.id, setor_id=setor_id))
+            db.commit()
+        saida(f"{len(marcar)} empresa(s) {'marcadas' if valendo else 'a marcar'} na matriz.")
     saida(f"Competência: {competencia}   Modo: {'VALENDO' if valendo else 'ensaio (nada muda)'}\n")
 
     vinculos = criadas = 0
@@ -110,7 +133,7 @@ def executar(db, competencia="11/2026", modelo=None, valendo=False, saida=print,
         from app.seguranca import log_event
         log_event("CRIACAO_REGISTRO_CRITICO", tabela="obrigacao", lote=True,
                   origem="console_vincular_setor_cliente", vinculos=vinculos, criadas=criadas)
-    return {"vinculos": vinculos, "criadas": criadas}
+    return {"vinculos": vinculos, "criadas": criadas, "marcadas": len(marcar)}
 
 
 if __name__ == "__main__":
@@ -119,7 +142,7 @@ if __name__ == "__main__":
     ap.add_argument("--modelo", default=None)
     ap.add_argument("--valendo", action="store_true")
     ap.add_argument("--so", action="append")
-    ap.add_argument("--base", default="modelo", choices=["modelo", "matriz"])
+    ap.add_argument("--base", default="modelo", choices=["modelo", "matriz", "email"])
     ap.add_argument("--excluir", action="append")
     a = ap.parse_args()
     db = SessionLocal()
