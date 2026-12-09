@@ -20,6 +20,9 @@ Opções:
                           Cliente, marca o Cliente na matriz (sem responsável):
                           sem isso o gerador não cria a tarefa. Empresa sem
                           matriz nenhuma já atende tudo e não é tocada.
+  --sem-cmv-servico       empresa da base com segmento Serviço que o cálculo CMV
+                          alcança ganha a exceção "não se aplica" no CMV (e as
+                          tarefas abertas dele são canceladas, não apagadas)
   --so comprovantes       só as obrigações com esse trecho no nome (repete)
   --excluir teste         empresa com esse trecho na razão social fica fora (repete)
 
@@ -46,7 +49,7 @@ def _mes_entrega(o, competencia):
 
 
 def executar(db, competencia="11/2026", modelo=None, valendo=False, saida=print,
-             so=None, excluir=None, base_modo="modelo"):
+             so=None, excluir=None, base_modo="modelo", sem_cmv_servico=False):
     cli = [o for o in db.query(Obrigacao).filter(Obrigacao.ativa == True).all()
            if o.setor and chave(o.setor.nome) == "cliente"]
     if not cli:
@@ -92,6 +95,24 @@ def executar(db, competencia="11/2026", modelo=None, valendo=False, saida=print,
                 db.add(EmpresaSetorResponsavel(empresa_id=e.id, setor_id=setor_id))
             db.commit()
         saida(f"{len(marcar)} empresa(s) {'marcadas' if valendo else 'a marcar'} na matriz.")
+    if sem_cmv_servico:
+        cmv = [o for o in cli if "cmv" in (o.nome + " " + (o.mininome or "")).lower()]
+        for o in cmv:
+            fora = g.excecoes_da(db, o)
+            no_alvo = {e.id for e in g.empresas_alvo(db, o)}
+            serv = [e for e in base if (e.segmento or "") == "servico" and e.id not in fora]
+            vazio = [e for e in base if not e.segmento]
+            for e in serv:
+                saida(f"Sem CMV (serviço): {formatar(e.razao_social)}"
+                      + ("" if e.id in no_alvo else "  [hoje já não recebe]"))
+            for e in vazio:
+                saida(f"   segmento vazio, CMV decide pela regra: {formatar(e.razao_social)}")
+            if valendo:
+                canc = 0
+                for e in serv:
+                    canc += g.aplicar_excecao(db, o.id, e.id, "Empresa de serviço: sem CMV", None)[1]
+                db.commit()
+                saida(f"{len(serv)} exceção(ões) no {o.nome}, {canc} tarefa(s) aberta(s) cancelada(s).")
     saida(f"Competência: {competencia}   Modo: {'VALENDO' if valendo else 'ensaio (nada muda)'}\n")
 
     vinculos = criadas = 0
@@ -142,11 +163,13 @@ if __name__ == "__main__":
     ap.add_argument("--modelo", default=None)
     ap.add_argument("--valendo", action="store_true")
     ap.add_argument("--so", action="append")
+    ap.add_argument("--sem-cmv-servico", action="store_true")
     ap.add_argument("--base", default="modelo", choices=["modelo", "matriz", "email"])
     ap.add_argument("--excluir", action="append")
     a = ap.parse_args()
     db = SessionLocal()
     try:
-        executar(db, a.competencia.strip(), a.modelo, a.valendo, so=a.so, excluir=a.excluir, base_modo=a.base)
+        executar(db, a.competencia.strip(), a.modelo, a.valendo, so=a.so, excluir=a.excluir, base_modo=a.base,
+                 sem_cmv_servico=a.sem_cmv_servico)
     finally:
         db.close()

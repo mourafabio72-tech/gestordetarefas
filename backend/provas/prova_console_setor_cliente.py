@@ -79,5 +79,16 @@ check("email: Gama ganha tarefa de 11/2026",
       db.query(Tarefa).filter(Tarefa.empresa_id == c.id, Tarefa.obrigacao_id == mod.id,
                               Tarefa.competencia == "11/2026").count() == 1)
 check("email: Delta sem e-mail não ganha nada novo", r["marcadas"] == 1)
+cmv = Obrigacao(nome="calculo_cmv", ativa=True, sentido="receber", setor_id=cli.id,
+                competencia_ref="mes_anterior")                    # regra vazia: todas
+db.add(cmv); db.commit()
+c.segmento = "servico"; db.commit()
+l6 = []
+v.executar(db, "11/2026", saida=l6.append, base_modo="email", so=["banc"], sem_cmv_servico=True)
+check("cmv ensaio: aponta Gama (serviço)", any("Sem CMV (serviço): Gama" in l for l in l6), str(l6))
+check("cmv ensaio: não cria exceção", c.id not in _g.excecoes_da(db, cmv))
+v.executar(db, "11/2026", saida=l6.append, base_modo="email", so=["banc"], sem_cmv_servico=True, valendo=True)
+check("cmv: Gama com exceção", c.id in _g.excecoes_da(db, cmv))
+check("cmv: Gama fora do alvo", c.id not in {e.id for e in _g.empresas_alvo(db, cmv)})
 print("\nRESULTADO:", "TUDO OK" if ok else "HÁ FALHAS")
 sys.exit(0 if ok else 1)
