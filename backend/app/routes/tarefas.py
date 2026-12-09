@@ -355,11 +355,8 @@ def update_tarefa(
     update_data = tarefa.model_dump(exclude_unset=True)
     eh_admin = current_user.grupo == "admin"
 
-    # Datas de prazo (interno) e de vencimento: SÓ admin altera.
-    if ("data_vencimento" in update_data
-            and update_data["data_vencimento"] != db_tarefa.data_vencimento
-            and not eh_admin):
-        raise HTTPException(status_code=403, detail="Apenas administrador pode alterar a data de vencimento.")
+    # Vencimento: quem edita a tarefa altera (pedido do Fábio, 2026-12-09).
+    # Prazo interno: segue só admin.
     if ("data_prazo" in update_data
             and update_data["data_prazo"] != db_tarefa.data_prazo
             and not eh_admin):
