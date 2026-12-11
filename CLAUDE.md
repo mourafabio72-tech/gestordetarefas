@@ -210,6 +210,35 @@ supervisor  = gestor do principal > gestor do setor > supervisor da obrigação
   (`app/visibilidade.py`). Tarefa sem dono nenhum continua aparecendo.
 - Detalhe completo em `OBRIGACOES_SPEC.md`, seção 7.2.
 
+## Cobrança ao cliente por e-mail (2026-12-08 e 09)
+
+`services/cobranca_cliente.py` + `routes/cobranca_cliente.py`; na tela, o card
+"a receber clientes" do Painel abre `components/CobrarClientes.jsx`.
+
+- **Só obrigação do setor chamado "Cliente"** (comparado pela `chave()`), sentido
+  `receber`, tarefa aberta e sem anexo. `obrigacoes.cobrar_cliente=False` tira a
+  obrigação; é a marcação da janela. O card do Painel usa a mesma regra
+  (`routes/painel.py`): mudou uma, mude a outra.
+- Um e-mail por empresa, para os e-mails da ficha e dos usuários-cliente. O
+  cliente **não precisa ser usuário**: o link de envio dispensa senha.
+- **Régua automática** (desligada por padrão, `cobranca_cliente_ativo`), às
+  `cobranca_cliente_horario`: pelo prazo (`cobranca_regua_prazo`) e/ou no dia
+  `cobranca_dia_mes` (padrão 1, cobra toda pendência). No dia 1 o gerador roda
+  às 6h; horário de cobrança antes disso sai sem o mês novo. No máximo um e-mail
+  automático por empresa por dia, e o envio pelo botão conta.
+- **A tarefa só nasce se a matriz da empresa atende o setor Cliente**, mesmo com
+  a obrigação valendo para todas. Foi a causa de "faltam empresas".
+- **Vincular a primeira empresa na tela muda a obrigação para "só vinculadas"**,
+  e cliente novo deixa de entrar sozinho.
+- `empresas.inicio_competencia`: antes dela o gerador não cria tarefa, e gravá-la
+  cancela as abertas anteriores.
+- Consertos em lote no console do backend (`/app`), ensaio por padrão e
+  `--valendo` para gravar: `console/vincular_setor_cliente.py` e
+  `console/acertos_setor_cliente.py`. O deploy troca o container: reconectar.
+- O carimbo do `/api/health` só olha `app/`: mudança só em `console/` não o move.
+- Provas: `prova_cobranca_cliente`, `prova_inicio_obrigacoes`,
+  `prova_console_setor_cliente`, `prova_console_acertos_cliente`.
+
 ## Quirks que já custaram tempo
 
 - **WhatsApp é o Konnect desde 2026-12-09** (`services/whatsapp.py`, único lugar
