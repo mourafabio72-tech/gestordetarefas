@@ -12,6 +12,8 @@ número do cliente nunca sai do Tareffas.
 Empresa (2026-12-15, Fase 68 do Hub): o cliente novo do onboarding nasce aqui. Casa pelos
 dígitos do CNPJ, inativa e bloqueada também: repetir o pedido devolve a que já existe, sem
 mudar nada nela. A nova gera as tarefas do mês, como na tela, a partir do início do contrato.
+`escopo` (opcional, lista de SERVICOS): desmarca na empresa nova só o setor de serviço NÃO
+contratado. Setor que não é serviço, como o Cliente, que cobra documento, fica marcado.
 
 QUEM ENTRA: `Authorization: Bearer <RECEBIDOS_INTEGRACAO_TOKEN>`, o mesmo token da
 ponte dos arquivos (Fase 54), comparado em tempo constante. Sem a variável, ou com
@@ -25,6 +27,7 @@ import hmac
 import os
 import re
 import threading
+import unicodedata
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -33,7 +36,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Empresa
+from ..models import Empresa, Setor
 from ..schemas import EmpresaCreate
 from ..seguranca import log_event
 from ..services import config as cfgmod
@@ -158,6 +161,25 @@ REGIMES = {"indefinido", "lucro_real", "lucro_presumido", "mei", "simples_nacion
            "terceiro_setor", "imune", "isento"}
 
 
+# Serviço do onboarding -> como o setor começa aqui (sem acento, minúsculo). O setor é cadastro
+# editável: casa pelo começo do nome, e nome que não casa com nenhum serviço fica marcado.
+SERVICOS = {"contabil": ("contab",), "fiscal": ("fiscal",), "societario": ("societ", "legaliz"),
+            "dp": ("dp", "pessoal", "departamento pessoal", "folha", "rh"),
+            "beneficios": ("benef", "dp", "pessoal", "departamento pessoal"),
+            "financeiro": ("financ", "bpo")}
+
+
+def _setores_do_escopo(db: Session, escopo: list) -> list:
+    """Os setores ativos que a empresa atende com este escopo."""
+    saida = []
+    for s in db.query(Setor).filter(Setor.ativo == True).order_by(Setor.nome).all():  # noqa: E712
+        nome = unicodedata.normalize("NFKD", s.nome).encode("ascii", "ignore").decode().lower().strip()
+        servicos = {k for k, comecos in SERVICOS.items() if nome.startswith(comecos)}
+        if not servicos or servicos & set(escopo):
+            saida.append(s)
+    return saida
+
+
 def _resposta_empresa(e: Empresa, criada: bool, tarefas: int = 0) -> dict:
     situacao = "bloqueada" if e.bloqueado else ("inativa" if e.ativo is False else "ativa")
     log_event("INTEGRACAO_HUB_EMPRESA", empresa_id=e.id, criada=criada, situacao=situacao, tarefas=tarefas)
@@ -166,8 +188,11 @@ def _resposta_empresa(e: Empresa, criada: bool, tarefas: int = 0) -> dict:
 
 @router.post("/empresa")
 def empresa(corpo: dict = Depends(_corpo), db: Session = Depends(get_db)):
-    if set(corpo) - set(CAMPOS_EMPRESA):
+    if set(corpo) - set(CAMPOS_EMPRESA) - {"escopo"}:
         raise HTTPException(status_code=400, detail="Campo desconhecido.")
+    escopo = corpo.get("escopo") or []
+    if not isinstance(escopo, list) or not all(isinstance(x, str) and x in SERVICOS for x in escopo):
+        raise HTTPException(status_code=400, detail="Campo inválido: escopo.")
     d = {}
     for campo, maximo in CAMPOS_EMPRESA.items():
         valor = corpo.get(campo)
@@ -191,12 +216,14 @@ def empresa(corpo: dict = Depends(_corpo), db: Session = Depends(get_db)):
         nova = EmpresaCreate(**d)
     except ValidationError:
         raise HTTPException(status_code=400, detail="Campo inválido: inicio_competencia.")
+    setores = _setores_do_escopo(db, escopo) if escopo else []
+    ids, nomes = [s.id for s in setores], [s.nome for s in setores]
     try:
-        e, tarefas = gravar_empresa_nova(db, nova, origem="onboarding_hub")
+        e, tarefas = gravar_empresa_nova(db, nova, origem="onboarding_hub", setores_ids=ids)
     except IntegrityError:                  # dois pedidos juntos: o outro gravou primeiro
         db.rollback()
         ja = _pelo_documento(db, digitos)
         if ja is None:
             raise HTTPException(status_code=409, detail="A empresa não foi gravada.")
         return _resposta_empresa(ja, False)
-    return _resposta_empresa(e, True, tarefas)
+    return {**_resposta_empresa(e, True, tarefas), "setores": nomes}

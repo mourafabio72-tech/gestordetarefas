@@ -366,12 +366,17 @@ def get_empresa(
         raise HTTPException(status_code=404, detail="Empresa não encontrada")
     return empresa
 
-def gravar_empresa_nova(db: Session, empresa: EmpresaCreate, origem: str = "cadastro_empresa"):
+def gravar_empresa_nova(db: Session, empresa: EmpresaCreate, origem: str = "cadastro_empresa",
+                        setores_ids=()):
     """Grava a empresa e já gera as tarefas do mês. Devolve (empresa, tarefas criadas).
     Um caminho só para a tela e para o onboarding do Hub (`integracao_hub.py`). Quem
-    chama já conferiu o CNPJ e a duplicidade."""
+    chama já conferiu o CNPJ e a duplicidade. `setores_ids`: só estes são atendidos, sem
+    responsável; vazio = todos. Na mesma transação, para a geração abaixo já respeitar."""
     db_empresa = Empresa(**empresa.model_dump())
     db.add(db_empresa)
+    db.flush()
+    for setor_id in setores_ids:
+        db.add(EmpresaSetorResponsavel(empresa_id=db_empresa.id, setor_id=setor_id))
     db.commit()
     db.refresh(db_empresa)
 

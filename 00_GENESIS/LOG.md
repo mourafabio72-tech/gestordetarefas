@@ -94,3 +94,5 @@ segue aberto aqui, como das outras vezes, sem linha pendente.
 [2026-12-11T20:54:26] fase=pos acao=aplicar_todas_producao resultado=ok obs="Rodado em produção pelo Fábio: extrato bancário, conciliação e comprovantes voltaram a valer para todas as empresas (3 gravadas). Falta confirmar a régua ligada em Notificações."
 
 [2026-12-15T12:00:00] fase=pos acao=empresa_do_onboarding resultado=ok obs="Pedido do Fábio: cliente novo do onboarding do Hub nasce no Tareffas. POST /api/integracao/hub/empresa, mesmo token dos Recebidos, idempotente pelo CNPJ, tarefas a partir do mês de início do contrato. Prova: prova_integracao_hub.py (29)."
+
+[2026-12-15T13:30:00] fase=pos acao=escopo_do_onboarding resultado=ok obs="Ok do Fábio: a empresa do onboarding nasce só com os setores contratados marcados, mais o Cliente, sem responsável. Campo escopo na rota do Hub; a que já existe não muda. prova_integracao_hub.py (35)."

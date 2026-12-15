@@ -8,7 +8,8 @@ Trabalho 11 do Hub, 2026-11-28). Sem rede: o envio ao ZapContábil é simulado.
   4. WhatsApp vai para o número do CADASTRO, nunca para um número do pedido;
   5. texto vazio ou grande demais: 400; empresa sem número: ok falso, sem envio;
   6. log sem token, e-mail nem telefone;
-  7. empresa do onboarding: cria uma vez só, com as tarefas do mês a partir do início do contrato.
+  7. empresa do onboarding: cria uma vez só, com as tarefas do mês a partir do início do contrato;
+  8. escopo: só o setor do serviço contratado e os que não são serviço (Cliente) ficam marcados.
 
     python provas/prova_integracao_hub.py
 """
@@ -196,6 +197,41 @@ ruins = [{**nova, "cnpj": "11222333000182"}, {**nova, "bloqueado": False}, {**no
          {**nova, "cnpj": "19131243000197", "inicio_competencia": "agora"}, {**nova, "cnpj": 5}]
 codigos = [empresa(x).status_code for x in ruins]
 checa(29, "CNPJ errado, campo a mais, vazio, regime, tamanho, competência e tipo: 400", codigos == [400] * 7 and total() == antes + 2, str(codigos))
+
+# ---- escopo contratado (2026-12-15) ----
+from app.models import EmpresaSetorResponsavel, Setor  # noqa: E402
+s = SessionLocal()
+for n in ("Contabilidade", "Fiscal", "DP", "Financeiro", "Cliente"):
+    s.add(Setor(nome=n, ativo=True))
+s.add(Setor(nome="Fiscal antigo", ativo=False))
+s.commit()
+for st in s.query(Setor).filter(Setor.ativo == True).all():  # noqa: E712
+    s.add(Obrigacao(nome="Obrigação " + st.nome, ativa=True, setor_id=st.id, meses_ativos="1,2,3,4,5,6,7,8,9,10,11,12"))
+s.commit()
+
+
+def marcados(eid):
+    return sorted(n for (n,) in s.query(Setor.nome).join(EmpresaSetorResponsavel, EmpresaSetorResponsavel.setor_id == Setor.id)
+                  .filter(EmpresaSetorResponsavel.empresa_id == eid))
+
+
+def setores_das_tarefas(eid):
+    return sorted(n for (n,) in s.query(Setor.nome).join(Tarefa, Tarefa.setor_id == Setor.id).filter(Tarefa.empresa_id == eid))
+
+
+f = empresa({**nova, "cnpj": "19131243000197", "escopo": ["fiscal", "contabil"]}).json()
+certo = ["Cliente", "Contabilidade", "Fiscal"]
+checa(30, "escopo: marca os contratados e o Cliente, sem responsável", marcados(f["id"]) == certo and f["setores"] == certo, str(f))
+checa(31, "as tarefas já nascem só desses setores", setores_das_tarefas(f["id"]) == certo, str(setores_das_tarefas(f["id"])))
+b = empresa({**nova, "cnpj": "00000000000191", "escopo": ["beneficios"]}).json()
+checa(32, "Gestão de Benefícios fica no DP", marcados(b["id"]) == ["Cliente", "DP"], str(b))
+t = empresa({**nova, "cnpj": "60746948000112"}).json()
+checa(33, "sem escopo: sem matriz, atende todos", t["criada"] and marcados(t["id"]) == [] and len(setores_das_tarefas(t["id"])) == 5, str(t))
+empresa({**nova, "cnpj": "19131243000197", "escopo": ["dp"]})
+checa(34, "repetir não muda os setores da que já existe", marcados(f["id"]) == certo)
+checa(35, "escopo inventado ou em texto: 400", [empresa({**nova, "cnpj": "33000167000101", "escopo": x}).status_code
+                                              for x in (["xis"], "fiscal", [1], [["dp"]])] == [400] * 4)
+s.close()
 
 tudo = "".join(saida)
 checa(17, "log com os eventos", "INTEGRACAO_HUB_CONTATO" in tudo and "INTEGRACAO_HUB_WHATSAPP" in tudo
