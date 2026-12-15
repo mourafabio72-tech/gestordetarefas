@@ -7,7 +7,8 @@ Trabalho 11 do Hub, 2026-11-28). Sem rede: o envio ao ZapContábil é simulado.
   3. empresa bloqueada, inativa ou desconhecida: 404 igual;
   4. WhatsApp vai para o número do CADASTRO, nunca para um número do pedido;
   5. texto vazio ou grande demais: 400; empresa sem número: ok falso, sem envio;
-  6. log sem token, e-mail nem telefone.
+  6. log sem token, e-mail nem telefone;
+  7. empresa do onboarding: cria uma vez só, com as tarefas do mês a partir do início do contrato.
 
     python provas/prova_integracao_hub.py
 """
@@ -139,6 +140,62 @@ checa(19, "teto de 3 WhatsApp por empresa por dia: o 4º leva 429", codigos == [
 grande = client.post("/api/integracao/hub/whatsapp", content=b"{" + b" " * 20000 + b"}",
                      headers={**H, "Content-Type": "application/json"})
 checa(20, "pedido grande demais: 413", grande.status_code == 413)
+
+# ---- empresa do onboarding (2026-12-15) ----
+from datetime import date  # noqa: E402
+from app.models import Obrigacao, Tarefa  # noqa: E402
+hoje = date.today()
+antes_mes = (hoje.year - 1, 12) if hoje.month == 1 else (hoje.year, hoje.month - 1)
+s = SessionLocal()
+s.add(Obrigacao(nome="Extrato", ativa=True, meses_ativos="1,2,3,4,5,6,7,8,9,10,11,12"))
+s.commit()
+s.close()
+
+
+def empresa(corpo, h=None):
+    return client.post("/api/integracao/hub/empresa", json=corpo, headers=H if h is None else h)
+
+
+def total():
+    s = SessionLocal()
+    try:
+        return s.query(Empresa).count()
+    finally:
+        s.close()
+
+
+nova = {"razao_social": "PADARIA NOVA LTDA", "cnpj": "45723174000110", "email": "a@padaria.com.br; b@padaria.com.br",
+        "telefone": "5511955554444", "grupo": "Grupo Pão", "regime_tributario": "simples_nacional",
+        "inicio_competencia": f"{antes_mes[0]}-{antes_mes[1]:02d}"}
+checa(21, "empresa sem token: 401", empresa(nova, {}).status_code == 401)
+antes = total()
+r = empresa(nova)
+j = r.json()
+checa(22, "empresa nova: criada, ativa, com as tarefas do mês", r.status_code == 200 and j["criada"] and j["situacao"] == "ativa"
+      and j["tarefas"] >= 1 and total() == antes + 1, str(j))
+s = SessionLocal()
+e = s.query(Empresa).filter(Empresa.id == j["id"]).first()
+checa(23, "gravou o que veio, com a máscara no CNPJ", e.cnpj == "45.723.174/0001-10" and e.regime_tributario == "simples_nacional"
+      and e.inicio_competencia == f"{antes_mes[1]:02d}/{antes_mes[0]}" and e.grupo == "Grupo Pão" and not e.bloqueado)
+s.close()
+r2 = empresa({**nova, "cnpj": "45.723.174/0001-10", "razao_social": "Outro nome"}).json()
+checa(24, "repetir não duplica nem muda o cadastro", r2["id"] == j["id"] and r2["criada"] is False and total() == antes + 1)
+s = SessionLocal()
+checa(25, "o nome ficou o de antes", "Outro" not in s.query(Empresa).filter(Empresa.id == j["id"]).first().razao_social)
+checa(26, "bloqueada e inativa: devolve a que existe", empresa({**nova, "cnpj": "11222333000181"}).json()["criada"] is False)
+s.query(Empresa).filter(Empresa.id == j["id"]).update({"ativo": False})
+s.commit()
+r3 = empresa(nova).json()
+checa(27, "inativa no Tareffas: diz inativa e não religa", r3["situacao"] == "inativa" and r3["criada"] is False and total() == antes + 1)
+futura = empresa({**nova, "cnpj": "11444777000161", "inicio_competencia": f"{hoje.year}-{hoje.month:02d}"}).json()
+checa(28, "contrato começa este mês: a competência do mês passado não vira tarefa", futura["criada"] and futura["tarefas"] == 0
+      and s.query(Tarefa).filter(Tarefa.empresa_id == futura["id"]).count() == 0, str(futura))
+s.close()
+ruins = [{**nova, "cnpj": "11222333000182"}, {**nova, "bloqueado": False}, {**nova, "cnpj": "19131243000197", "razao_social": ""},
+         {**nova, "cnpj": "19131243000197", "regime_tributario": "xis"}, {**nova, "cnpj": "19131243000197", "grupo": "x" * 81},
+         {**nova, "cnpj": "19131243000197", "inicio_competencia": "agora"}, {**nova, "cnpj": 5}]
+codigos = [empresa(x).status_code for x in ruins]
+checa(29, "CNPJ errado, campo a mais, vazio, regime, tamanho, competência e tipo: 400", codigos == [400] * 7 and total() == antes + 2, str(codigos))
 
 tudo = "".join(saida)
 checa(17, "log com os eventos", "INTEGRACAO_HUB_CONTATO" in tudo and "INTEGRACAO_HUB_WHATSAPP" in tudo
