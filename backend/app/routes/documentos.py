@@ -9,13 +9,14 @@ O download em si continua em `/tarefas/{id}/anexo`, aqui só se acha.
 import os
 from datetime import date
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import or_, func
 from ..database import get_db
 from ..models import Tarefa, Usuario, Obrigacao
 from ..auth import get_current_user
 from .tarefas import _aplicar_escopo
-from ..services import upload as up
+from ..services import hub_recebidos, upload as up
 
 router = APIRouter(prefix="/documentos", tags=["documentos"])
 
@@ -132,6 +133,23 @@ def listar_documentos(
 
     return {"total": total, "mostrando": len(docs), "tipo": "entregues" if entregues else "recebidos",
             "cortou": total > len(docs), "limite": limite, "documentos": docs}
+
+
+class PedidoSharePoint(BaseModel):
+    tarefas: list[int] = Field(max_length=LIMITE_MAXIMO)
+
+
+@router.post("/sharepoint")
+def situacao_no_sharepoint(
+    pedido: PedidoSharePoint,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """O selo "No SharePoint" de cada linha. Separada da listagem porque pergunta
+    ao Hub: se ele demorar, a tabela já está na tela. Mesmo escopo da listagem."""
+    tarefas = (_aplicar_escopo(db.query(Tarefa), db, current_user)
+               .filter(Tarefa.id.in_(pedido.tarefas)).all()) if pedido.tarefas else []
+    return hub_recebidos.estado_no_sharepoint(tarefas)
 
 
 @router.get("/competencias")

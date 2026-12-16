@@ -385,7 +385,8 @@ class Tarefa(Base):
     # chegaram; 'parcial' quando o Hub recusou algum arquivo (tipo, tamanho);
     # 'sem_dados' sem CNPJ ou competência; 'erro' para nova tentativa
     # (services/hub_recebidos.py). NULL: nunca
-    # foi para o Hub (concluída pela equipe, ou antes desta ponte).
+    # foi para o Hub (baixa sem documento, ou antes desta ponte). Desde 2026-12-16 vale
+    # também para o recibo do e-validador e a guia entregue, que são da equipe.
     hub_envio = Column(String(12), index=True)
     hub_tentativas = Column(Integer, default=0)
     hub_enviado_em = Column(DateTime(timezone=True))

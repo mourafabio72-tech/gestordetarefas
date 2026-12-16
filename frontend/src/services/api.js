@@ -309,6 +309,7 @@ export const painelAPI = {
 export const documentosAPI = {
   list: (params) => api.get('/documentos', { params }),
   competencias: () => api.get('/documentos/competencias'),
+  sharepoint: (tarefas) => api.post('/documentos/sharepoint', { tarefas }),
 };
 
 export const alertasAPI = {

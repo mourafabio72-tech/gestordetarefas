@@ -12,6 +12,7 @@ from datetime import datetime
 
 from ..models import StatusTarefa, TarefaEnvio
 from ..seguranca import log_event
+from . import hub_recebidos
 
 
 _MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho",
@@ -131,6 +132,7 @@ def registrar_entrega_fora(db, tarefa, usuario_id, como: str) -> dict:
     tarefa.status = StatusTarefa.CONCLUIDA
     tarefa.data_conclusao = agora
     tarefa.data_entrega = tarefa.data_entrega or agora
+    hub_recebidos.por_na_fila(tarefa)       # cópia da guia na pasta do cliente
     db.commit()
     log_event("EDICAO_REGISTRO_CRITICO", tabela="tarefa", alvo_id=tarefa.id,
               acao="envio_fora_do_sistema")
@@ -241,6 +243,7 @@ async def entregar_saida(db, tarefa, enviado_por=None, ensaio=False, origem="tel
         tarefa.status = StatusTarefa.CONCLUIDA
         tarefa.data_conclusao = datetime.utcnow()
         tarefa.data_entrega = tarefa.data_entrega or datetime.utcnow()
+        hub_recebidos.por_na_fila(tarefa)   # cópia da guia na pasta do cliente
     db.commit()
 
     enviados = sum(1 for r in resultados if r["enviado"])

@@ -101,6 +101,8 @@ for n, arq, tid in [(1, "comprovante.pdf", t_rec), (2, "recibo.pdf", t_tra)]:
     checa(n, f"{arq}: {res.get('status')}, arquivo no volume e download {r.status_code}",
           res.get("status") == "baixada" and up.caminho_do_anexo(t.anexo_nome) is not None
           and r.status_code == 200 and r.content == corpo)
+    # 2026-12-16: o recibo da equipe também vai para a pasta do cliente no SharePoint.
+    checa(n, f"{arq}: entra na fila do Hub", t.hub_envio == "pendente")
 
 # 3. o download guarda o nome original, sem prefixo
 r = client.get(f"/api/tarefas/{t_rec}/anexo", headers=cab)
@@ -115,6 +117,7 @@ t = tarefa(t_ent)
 r = client.get(f"/api/tarefas/{t_ent}/saida", headers=cab)
 checa(4, f"guia de entregar vai para saida_nome e o download da saída dá {r.status_code}",
       t.saida_nome and not t.anexo_nome and r.status_code == 200 and r.content == corpo)
+checa(4, "guia só anexada ainda não entra na fila do Hub", t.hub_envio is None)
 
 # 5 e 6. guia nova no lugar de uma anexada antes: a velha sai e os links morrem
 s = SessionLocal()

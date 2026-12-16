@@ -1,7 +1,7 @@
 // Prova de frontend/src/pages/filtroDocumentos.js: Node puro, sem build.
 //   node frontend/provas/prova_filtro_documentos.js
 
-import { filtrosVazios, paraConsulta, temFiltroAtivo, periodos, dataBr, dataHoraBr, paraCSV }
+import { filtrosVazios, paraConsulta, temFiltroAtivo, periodos, dataBr, dataHoraBr, paraCSV, seloSharePoint }
   from '../src/pages/filtroDocumentos.js';
 
 let ok = 0, falhou = 0;
@@ -83,6 +83,11 @@ eq('coluna de download no lugar do protocolo', csvE.split('\n')[0].includes('"Do
 eq('quem não pegou aparece dito', csvE.split('\n')[1].includes('"não baixou"'), true);
 eq('lista vazia devolve só o cabeçalho', paraCSV([]).split('\n').length, 1);
 eq('nula não quebra', paraCSV(null).split('\n').length, 1);
+
+console.log('\n6) Selo do SharePoint');
+eq('copiado', seloSharePoint('sim').rotulo, 'No SharePoint');
+eq('situação desconhecida nunca vira "No SharePoint"', seloSharePoint('xyz').rotulo, 'Sem resposta');
+eq('vai para o CSV', paraCSV([{ sharepoint: 'nao' }]).split('\n')[1].endsWith('"Só no Tareffas"'), true);
 
 console.log(`\n${falhou === 0 ? 'TUDO VERDE' : 'VERMELHO'}: ${ok} ok, ${falhou} falhou\n`);
 process.exit(falhou === 0 ? 0 : 1);

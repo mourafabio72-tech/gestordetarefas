@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { documentosAPI, tarefasAPI, empresasAPI, setoresAPI, usuariosAPI, obrigacoesAPI } from '../services/api';
 import { mensagemDeErro } from '../services/erroApi';
 import { formatarRazaoSocial } from './razaoSocial';
-import { filtrosVazios, paraConsulta, temFiltroAtivo, periodos, dataBr, dataHoraBr, paraCSV, EXTENSOES }
+import { filtrosVazios, paraConsulta, temFiltroAtivo, periodos, dataBr, dataHoraBr, paraCSV, EXTENSOES,
+         seloSharePoint }
   from './filtroDocumentos';
 import { FileArchive, Search, Paperclip, Download, AlertTriangle, FileDown,
          Inbox, Send, CheckCircle2, Clock, Trash2 } from 'lucide-react';
@@ -27,6 +28,23 @@ function Campo({ rotulo, dica, largura = '', children }) {
   );
 }
 
+const COR_SELO = {
+  verde: 'bg-green-50 text-green-700 border-green-200',
+  ambar: 'bg-amber-50 text-amber-800 border-amber-200',
+  vermelho: 'bg-red-50 text-red-700 border-red-200',
+  cinza: 'bg-gray-50 text-gray-600 border-gray-200',
+};
+
+function SeloSharePoint({ estado }) {
+  if (!estado) return <span className="text-gray-400" title="Consultando o Hub">…</span>;
+  const s = seloSharePoint(estado.situacao);
+  const classe = `inline-block px-2 py-0.5 rounded-full border text-[11px] whitespace-nowrap ${COR_SELO[s.cor]}`;
+  return estado.pasta ? (
+    <a href={estado.pasta} target="_blank" rel="noopener noreferrer"
+      className={`${classe} underline`} title={`${s.dica} Abrir a pasta.`}>{s.rotulo}</a>
+  ) : <span className={classe} title={s.dica}>{s.rotulo}</span>;
+}
+
 export default function Documentos() {
   const { user } = useAuth();
   // Quem apaga é decidido no cadastro de Grupos, pela flag `apagar_anexo`. O
@@ -38,6 +56,8 @@ export default function Documentos() {
   const [acessos, setAcessos] = useState(null);   // { doc, linhas }
   const [filtros, setFiltros] = useState(filtrosVazios());
   const [dados, setDados] = useState(null);
+  const [sharepoint, setSharepoint] = useState({});
+  const consulta = useRef(0);      // só a busca mais recente escreve os selos
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState(null);
   const [empresas, setEmpresas] = useState([]);
@@ -65,9 +85,24 @@ export default function Documentos() {
     try {
       const { data } = await documentosAPI.list(paraConsulta(f));
       setDados(data);
+      buscarSelos(data.documentos.map((d) => d.tarefa_id));
     } catch (err) {
       setErro(mensagemDeErro(err, 'Erro ao consultar os documentos'));
     } finally { setCarregando(false); }
+  };
+
+  // Depois da tabela, e não junto: a resposta vem do Hub, e a lista não espera por ele.
+  const buscarSelos = async (ids) => {
+    const vez = ++consulta.current;
+    setSharepoint({});
+    if (!ids.length) return;
+    let estados;
+    try {
+      estados = (await documentosAPI.sharepoint(ids)).data;
+    } catch {
+      estados = Object.fromEntries(ids.map((id) => [id, { situacao: 'sem_resposta', pasta: '' }]));
+    }
+    if (vez === consulta.current) setSharepoint(estados);
   };
 
   const set = (k, v) => setFiltros((f) => ({ ...f, [k]: v }));
@@ -100,7 +135,8 @@ export default function Documentos() {
   // O CSV é do que está NA TELA, não da consulta inteira: exportar o que a
   // pessoa não viu esconderia o corte de resultados dentro do arquivo.
   const exportar = () => {
-    const csv = '\ufeff' + paraCSV(dados?.documentos || [], filtros.tipo);   // BOM: Excel abre com acento certo
+    const csv = '\ufeff' + paraCSV(
+      (dados?.documentos || []).map((d) => ({ ...d, sharepoint: sharepoint[d.tarefa_id]?.situacao })), filtros.tipo);   // BOM: Excel abre com acento certo
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url; a.download = `documentos-${filtros.tipo}.csv`; a.click();
@@ -370,7 +406,7 @@ export default function Documentos() {
                     ) : (
                       <><th className="whitespace-nowrap">Entrega</th><th>Protocolo</th></>
                     )}
-                    <th>Arquivo</th><th className="px-2"></th>
+                    <th>Arquivo</th><th>SharePoint</th><th className="px-2"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -416,6 +452,7 @@ export default function Documentos() {
                           </span>
                         )}
                       </td>
+                      <td><SeloSharePoint estado={sharepoint[d.tarefa_id]} /></td>
                       <td className="px-2 whitespace-nowrap">
                         <button onClick={() => abrir(d)} disabled={!d.no_volume} title="Ver"
                           className="p-1 rounded hover:bg-[#e7eef6] disabled:opacity-30" style={{ color: '#2f6fb0' }}>

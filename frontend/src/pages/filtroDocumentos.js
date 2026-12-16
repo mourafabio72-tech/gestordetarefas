@@ -59,6 +59,29 @@ export function periodos(hoje = new Date()) {
   ];
 }
 
+/**
+ * O selo "No SharePoint". A situação vem do servidor (hub_recebidos.py); aqui
+ * moram o texto curto e a explicação do que fazer. Situação desconhecida não
+ * vira "sim": afirmar cópia que ninguém confirmou é o erro que o selo evita.
+ */
+export const SHAREPOINT = {
+  sim: { rotulo: 'No SharePoint', cor: 'verde', dica: 'Copiado para a pasta do cliente.' },
+  caminho: { rotulo: 'A caminho', cor: 'ambar',
+    dica: 'Na fila da cópia, que roda a cada 15 minutos. Se não sair daqui, confira se o cliente está nos Recebidos do Hub com o mesmo CNPJ.' },
+  parte: { rotulo: 'Só uma parte', cor: 'ambar',
+    dica: 'O Hub recusou algum arquivo, pelo tipo ou pelo tamanho. Os outros foram copiados.' },
+  falhou: { rotulo: 'Não chegou', cor: 'vermelho',
+    dica: 'As tentativas acabaram. Confira se o cliente está nos Recebidos do Hub com o mesmo CNPJ.' },
+  nao: { rotulo: 'Só no Tareffas', cor: 'cinza',
+    dica: 'Não foi enviado ao SharePoint. Guia vai quando é entregue ao cliente.' },
+  excluido: { rotulo: 'Excluído no Hub', cor: 'cinza', dica: 'Foi enviado e alguém o excluiu nos Recebidos do Hub.' },
+  sem_resposta: { rotulo: 'Sem resposta', cor: 'cinza', dica: 'O Hub não respondeu agora. Busque de novo.' },
+};
+
+export function seloSharePoint(situacao) {
+  return SHAREPOINT[situacao] || SHAREPOINT.sem_resposta;
+}
+
 /** Data ISO -> DD/MM/AAAA, sem passar por new Date (que jogaria para o dia anterior). */
 export function dataBr(iso) {
   const d = (iso || '').slice(0, 10);
@@ -99,7 +122,7 @@ export function paraCSV(documentos, tipo = 'recebidos') {
   const col = ['Empresa', 'Obrigação', 'Tarefa', 'Competência',
                entregues ? 'Baixado em' : 'Entrega',
                ...(entregues ? ['Downloads'] : ['Protocolo']),
-               'Responsáveis', 'Arquivo', 'No armazenamento'];
+               'Responsáveis', 'Arquivo', 'No armazenamento', 'SharePoint'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const linhas = (documentos || []).map((d) => [
     d.empresa, d.obrigacao, d.titulo, d.competencia,
@@ -107,6 +130,7 @@ export function paraCSV(documentos, tipo = 'recebidos') {
     entregues ? (d.downloads ?? 0) : d.protocolo,
     (d.responsaveis || []).join(' / '), d.arquivo,
     d.no_volume ? 'sim' : 'NÃO',
+    d.sharepoint ? seloSharePoint(d.sharepoint).rotulo : '',
   ].map(esc).join(','));
   return [col.map(esc).join(','), ...linhas].join('\n');
 }

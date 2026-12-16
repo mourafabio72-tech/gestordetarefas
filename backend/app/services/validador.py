@@ -867,6 +867,8 @@ def processar(db: Session, nome_arquivo: str, conteudo: bytes) -> dict:
     # "ev<id>" no lugar do token do link público: tarefa fora de "receber" não
     # tem token (fase 28), e o prefixo só separa arquivos de mesmo nome.
     tarefa.anexo_nome = up.salvar_arquivo(f"ev{tarefa.id}", nome_arquivo, conteudo)
+    from . import hub_recebidos     # aqui dentro: ele importa o upload, que importa este módulo
+    hub_recebidos.por_na_fila(tarefa)
     db.commit()
     res.update(status="baixada",
                detalhe=f"Tarefa #{tarefa.id} baixada ({obrigacao.mininome or obrigacao.nome} "
