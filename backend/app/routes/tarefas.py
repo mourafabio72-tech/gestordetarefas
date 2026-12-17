@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload, selectinload
-from sqlalchemy import and_, or_, func, case
+from sqlalchemy import and_, or_, func, case, select
 from typing import List
 from datetime import datetime, timedelta
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,6 +34,34 @@ def _escopo_ids(db: Session, user: Usuario):
     return ids
 
 
+def _empresas_atendidas(db: Session, ids) -> set:
+    """Empresas em que alguém de `ids` responde por algum setor (matriz empresa x
+    setor) ou é o responsável/supervisor padrão do cadastro."""
+    from ..models import EmpresaSetorResponsavel as ESR
+    emp = {e for (e,) in db.query(ESR.empresa_id).filter(or_(
+        ESR.responsavel_id.in_(ids), ESR.responsaveis.any(Usuario.id.in_(ids)))).all()}
+    emp |= {e for (e,) in db.query(Empresa.id).filter(or_(
+        Empresa.responsavel_id.in_(ids), Empresa.supervisor_id.in_(ids))).all()}
+    return emp
+
+
+def _empresas_atendidas_sql(ids):
+    """O mesmo que `_empresas_atendidas`, como subconsulta: a listagem não ganha
+    ida ao banco (a prova_consultas_rapidas conta)."""
+    from ..models import EmpresaSetorResponsavel as ESR
+    return or_(
+        Tarefa.empresa_id.in_(select(ESR.empresa_id).where(or_(
+            ESR.responsavel_id.in_(ids), ESR.responsaveis.any(Usuario.id.in_(ids))))),
+        Tarefa.empresa.has(or_(Empresa.responsavel_id.in_(ids), Empresa.supervisor_id.in_(ids))),
+    )
+
+
+def _sem_dono():
+    """Tarefa sem ninguém: o setor Cliente fica assim por decisão (2026-12-09)."""
+    return and_(Tarefa.responsavel_id.is_(None), Tarefa.supervisor_id.is_(None),
+                ~Tarefa.responsaveis.any())
+
+
 def _aplicar_escopo(query, db: Session, user: Usuario):
     # Bloqueados somem: tarefa de empresa bloqueada não aparece, e tarefa cujos
     # responsáveis estão TODOS bloqueados também não. Antes bastava o PRINCIPAL
@@ -51,6 +79,10 @@ def _aplicar_escopo(query, db: Session, user: Usuario):
             Tarefa.responsavel_id.in_(ids),
             Tarefa.supervisor_id.in_(ids),
             Tarefa.responsaveis.any(Usuario.id.in_(ids)),
+            # 2026-12-17: tarefa sem dono (a do setor Cliente) aparece a quem atende
+            # a empresa. Sem isto, o estagiário que cuida do cliente não via o que
+            # o próprio cliente mandou.
+            and_(_sem_dono(), _empresas_atendidas_sql(ids)),
         ))
     return query
 
@@ -92,9 +124,12 @@ def _no_escopo(tarefa: Tarefa, db: Session, user: Usuario) -> bool:
     ids = _escopo_ids(db, user)
     if ids is None:
         return True
-    return (tarefa.responsavel_id in ids
-            or tarefa.supervisor_id in ids
-            or any(u.id in ids for u in tarefa.responsaveis))
+    if (tarefa.responsavel_id in ids or tarefa.supervisor_id in ids
+            or any(u.id in ids for u in tarefa.responsaveis)):
+        return True
+    return (tarefa.responsavel_id is None and tarefa.supervisor_id is None
+            and not tarefa.responsaveis
+            and tarefa.empresa_id in _empresas_atendidas(db, ids))
 
 
 def _aplicar_responsaveis(db: Session, db_tarefa: Tarefa, responsavel_ids):
