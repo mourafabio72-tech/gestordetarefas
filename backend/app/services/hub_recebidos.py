@@ -102,7 +102,13 @@ def enviar(db, tarefa: Tarefa, cliente=None) -> bool:
             http = cliente or httpx.Client(timeout=PRAZO_S, follow_redirects=False)
             try:
                 for a in arquivos:
-                    conteudo = up.ler_arquivo_salvo(a["arquivo"])
+                    try:
+                        conteudo = up.ler_arquivo_salvo(a["arquivo"])
+                    except FileNotFoundError:
+                        # Sumiu do volume: tentar de novo não o traz de volta. Conta como
+                        # recusado e a tarefa fica 'parcial', em vez de 3 dias de 'erro'.
+                        recusados += 1
+                        continue
                     r = http.post(base + a["rota"], headers={"Authorization": f"Bearer {token}"},
                                   data={"cnpj": cnpj, "competencia": tarefa.competencia, "obrigacao": nome,
                                         "tarefa_id": str(tarefa.id)},
